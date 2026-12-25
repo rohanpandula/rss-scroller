@@ -186,6 +186,7 @@ struct PagedStackFeedView: View {
                 MagazineCoverView(
                     cover: magazineCover,
                     availableHeight: height - (totalPages > 1 ? 52 : 12),
+                    availableWidth: width,
                     totalPages: totalPages,
                     onTap: onOpenArticle,
                     onDigDeeper: { store.deepDiveEntry = $0 }

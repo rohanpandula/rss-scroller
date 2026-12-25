@@ -9,8 +9,10 @@ struct ArticleRowView: View {
 
     @Environment(ScrollerStore.self) private var store
     @Environment(\.classicPalette) private var palette
+    @Environment(\.duoLayout) private var metrics
 
     private var compact: Bool { density == .compact }
+    private var isDuoCover: Bool { metrics.formFactor == .duoCover }
 
     private var activeCluster: StoryCluster? {
         store.preferences.dedupeEnabled ? store.cluster(forPrimaryID: entry.id) : nil
@@ -127,9 +129,9 @@ struct ArticleRowView: View {
 
             VStack(alignment: .leading, spacing: compact ? 3 : 5) {
                 Text(entry.title)
-                    .font(.system(size: compact ? 14.5 : 16, weight: entry.isUnread ? .semibold : .regular))
+                    .font(.system(size: isDuoCover ? 14 : (compact ? 14.5 : 16), weight: entry.isUnread ? .semibold : .regular))
                     .foregroundStyle(entry.isUnread ? palette.titleUnread : palette.titleRead)
-                    .lineLimit(2)
+                    .lineLimit(isDuoCover ? 3 : 2)
                     .fixedSize(horizontal: false, vertical: true)
 
                 metadataStrip
@@ -182,9 +184,10 @@ struct ArticleRowView: View {
                 }
 
                 Text(entry.title)
-                    .font(ClassicTypography.cardHeadline(compact: compact))
+                    .font(isDuoCover ? .system(size: 13.5, weight: .semibold) : ClassicTypography.cardHeadline(compact: compact))
                     .foregroundStyle(entry.isUnread ? palette.titleUnread : palette.titleRead)
-                    .lineLimit(compact ? 2 : 3)
+                    .lineLimit(isDuoCover ? 3 : (compact ? 2 : 3))
+                    .minimumScaleFactor(isDuoCover ? 0.9 : 1.0)
                     .fixedSize(horizontal: false, vertical: true)
 
                 let summaryOrSnippet = ytSummary?.summary.isEmpty == false ? (ytSummary?.summary ?? "") : entry.snippet
@@ -199,7 +202,7 @@ struct ArticleRowView: View {
             if let vid = entry.youtubeVideoID, let thumb = YouTubeURLParser.thumbnailURL(videoID: vid) {
                 ZStack(alignment: .bottomTrailing) {
                     CachedAsyncImage(url: thumb, contentMode: .fill, cornerRadius: 7)
-                        .frame(width: compact ? 104 : 124, height: compact ? 64 : 76)
+                        .frame(width: isDuoCover ? 84 : (compact ? 104 : 124), height: isDuoCover ? 52 : (compact ? 64 : 76))
                         .clipped()
                     if let dur = ytSummary?.durationLabel {
                         Text(dur)
@@ -214,7 +217,7 @@ struct ArticleRowView: View {
                 }
             } else if let hero = entry.heroImageURL {
                 CachedAsyncImage(url: hero, contentMode: .fill, cornerRadius: 7)
-                    .frame(width: compact ? 74 : 92, height: compact ? 74 : 92)
+                    .frame(width: isDuoCover ? 56 : (compact ? 74 : 92), height: isDuoCover ? 56 : (compact ? 74 : 92))
                     .clipped()
                     .opacity(entry.isUnread ? 1.0 : 0.6)
             }

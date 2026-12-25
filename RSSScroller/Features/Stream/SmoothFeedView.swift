@@ -12,6 +12,7 @@ struct SmoothFeedView: View {
 
     @Environment(ScrollerStore.self) private var store
     @Environment(\.classicPalette) private var palette
+    @Environment(\.duoLayout) private var metrics
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
@@ -30,6 +31,7 @@ struct SmoothFeedView: View {
                     MagazineCoverView(
                         cover: magazineCover,
                         availableHeight: nil,
+                        availableWidth: metrics.usesSplitReaderPane ? CGFloat(metrics.leftPaneWidth) : CGFloat(metrics.width),
                         totalPages: 1,
                         onTap: onOpenArticle,
                         onDigDeeper: { store.deepDiveEntry = $0 }
