@@ -41,6 +41,14 @@ struct SettingsView: View {
 
                 Section("Intelligence") {
                     Toggle("Dedupe Stories Across Feeds", isOn: $store.preferences.dedupeEnabled)
+                    Toggle("Hide YouTube Shorts", isOn: $store.preferences.hideYouTubeShorts)
+                    HStack {
+                        Text("Preference Sync")
+                        Spacer()
+                        Text(store.prefsSyncStatus)
+                            .font(.caption)
+                            .foregroundStyle(store.aiConnected ? palette.accent : palette.metadata)
+                    }
                     HStack {
                         Text("Intelligence Server Status")
                         Spacer()

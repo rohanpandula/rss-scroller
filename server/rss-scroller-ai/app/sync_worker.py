@@ -11,12 +11,14 @@ from bs4 import BeautifulSoup
 
 from .config import Settings
 from .dedupe import compute_clusters
+from .extractor import extract_full_text
 from .following import check_followed_stories
 from .llm import LLMClient
+from .notify import send_telegram_alert
 from .storage import IntelligenceStore
 from .triage import compute_triage_scores
 from .watch import evaluate_watch_queries
-from .youtube import extract_video_id, get_or_build_youtube_summary
+from .youtube import extract_video_id, get_or_build_youtube_summary, is_youtube_short_url
 
 logger = logging.getLogger("rss-scroller-ai.sync")
 
@@ -105,7 +107,22 @@ async def run_sync_cycle(
         except Exception as exc:
             logger.warning("Miniflux pull failed: %s", exc)
 
-    # Embed any articles missing vectors (or embedded with a different model)
+    # Enrich snippet-only articles with trafilatura full-text extraction (up to 12 per pass)
+    full_text_enriched = 0
+    if run_slow_checks:
+        candidates = store.get_articles_needing_full_text(limit=12, min_chars=450)
+        if candidates:
+            sem = asyncio.Semaphore(4)
+
+            async def _enrich_one(art: dict[str, Any]) -> bool:
+                async with sem:
+                    text = await extract_full_text(str(art.get("url") or ""))
+                    return store.update_article_full_text(int(art["id"]), text)
+
+            results = await asyncio.gather(*(_enrich_one(a) for a in candidates), return_exceptions=True)
+            full_text_enriched = sum(1 for r in results if r is True)
+
+    # Embed any articles missing vectors (or embedded with a different model / just enriched)
     missing = store.get_articles_missing_embeddings(limit=250, model=llm.embed_model)
     embedded_count = 0
     if missing:
@@ -118,38 +135,83 @@ async def run_sync_cycle(
     clusters = await compute_clusters(store, llm, max_articles=400, compute_divergence=run_slow_checks)
     triage = compute_triage_scores(store)
 
-    # Enrich recent YouTube entries missing summaries (max 5 per pass with polite spacing)
+    # Enrich ONLY the 5 most recent YouTube entries; ignore Shorts and older backlog
     yt_built = 0
     if run_slow_checks:
-        for a in store.get_articles(limit=120):
-            if a.get("is_youtube") and a.get("youtube_video_id") and yt_built < 5:
-                vid = str(a["youtube_video_id"])
-                if not store.get_youtube_cache(vid):
-                    if yt_built > 0:
-                        await asyncio.sleep(1.5)
-                    await get_or_build_youtube_summary(
-                        store,
-                        llm,
-                        vid,
-                        title=a["title"],
-                        channel_title=a["feed_title"],
-                        fallback_description=a.get("plain_text") or "",
-                    )
-                    yt_built += 1
+        recent_yt = [
+            a for a in store.get_articles(limit=200)
+            if a.get("is_youtube") and a.get("youtube_video_id")
+        ][:5]
+        for a in recent_yt:
+            vid = str(a["youtube_video_id"])
+            url = str(a.get("url") or "")
+            if store.get_youtube_cache(vid):
+                continue
+            if is_youtube_short_url(url):
+                await get_or_build_youtube_summary(
+                    store, llm, vid, title=a["title"], channel_title=a["feed_title"], url=url
+                )
+                continue
+            if yt_built > 0:
+                await asyncio.sleep(1.5)
+            await get_or_build_youtube_summary(
+                store,
+                llm,
+                vid,
+                title=a["title"],
+                channel_title=a["feed_title"],
+                fallback_description=a.get("plain_text") or "",
+                url=url,
+            )
+            yt_built += 1
 
     new_story_updates = await check_followed_stories(store, llm) if run_slow_checks else []
     new_watch_hits = await evaluate_watch_queries(store, llm) if run_slow_checks else []
+
+    # Send Telegram alerts with deep-links (capped at 5 per cycle)
+    telegram_sent = 0
+    if run_slow_checks and settings.telegram_bot_token and settings.telegram_chat_id:
+        for upd in new_story_updates:
+            if telegram_sent >= 5:
+                break
+            ok = await send_telegram_alert(
+                settings,
+                kind="Story Update",
+                title=str(upd.get("article_title") or ""),
+                one_liner=str(upd.get("summary_one_line") or ""),
+                entry_id=int(upd["article_id"]) if upd.get("article_id") is not None else None,
+                source_url=str(upd.get("article_url") or ""),
+                ask_prompt="What materially changed in this story?",
+            )
+            if ok:
+                telegram_sent += 1
+        for hit in new_watch_hits:
+            if telegram_sent >= 5:
+                break
+            ok = await send_telegram_alert(
+                settings,
+                kind="Watch Alert",
+                title=str(hit.get("article_title") or ""),
+                one_liner=str(hit.get("reason_one_line") or ""),
+                entry_id=int(hit["article_id"]) if hit.get("article_id") is not None else None,
+                source_url=str(hit.get("article_url") or ""),
+                ask_prompt="Why does this matter and what are the key facts?",
+            )
+            if ok:
+                telegram_sent += 1
 
     store.set_meta("last_indexed_at", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
     elapsed = round(time.time() - started, 2)
     return {
         "pulled": pulled,
+        "full_text_enriched": full_text_enriched,
         "embedded": embedded_count,
         "clusters": len(clusters),
         "triage_scored": len(triage),
         "youtube_summarized": yt_built,
         "new_story_updates": len(new_story_updates),
         "new_watch_hits": len(new_watch_hits),
+        "telegram_sent": telegram_sent,
         "elapsed_seconds": elapsed,
     }
 

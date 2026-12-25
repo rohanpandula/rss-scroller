@@ -59,8 +59,22 @@ struct RSSScrollerApp: App {
                     if let id = store.activeReaderEntryID { store.toggleBookmark(for: id) }
                 }
                 .keyboardShortcut("s", modifiers: [])
+                Button("Open Original in Browser") {
+                    if let id = store.activeReaderEntryID,
+                       let entry = store.allCachedEntriesByID[id] ?? store.entries.first(where: { $0.id == id }),
+                       let url = URL(string: entry.url) {
+                        PlatformBrowser.open(url)
+                    }
+                }
+                .keyboardShortcut("v", modifiers: [])
+                Button("Ask About Story") {
+                    if let id = store.activeReaderEntryID { store.openAsk(for: id) }
+                }
+                .keyboardShortcut("a", modifiers: [])
                 Divider()
                 Button("Mark All Read") { store.markAllAsRead() }
+                    .keyboardShortcut("a", modifiers: [.shift])
+                Button("Mark All Read (Cmd+Shift+R)") { store.markAllAsRead() }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
             }
         }
@@ -90,6 +104,9 @@ struct RSSScrollerApp: App {
         .tint(palette.accent)
         .task {
             await store.bootstrap()
+        }
+        .onOpenURL { url in
+            store.handleDeepLink(url)
         }
     }
 

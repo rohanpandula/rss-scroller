@@ -257,6 +257,25 @@ public struct IntelligenceClient: Sendable {
         )
     }
 
+    // Feature 3+: Cross-device preference sync & server full-text extraction
+    public func fetchPreferences() async throws -> ReaderPreferences? {
+        struct Resp: Decodable { let preferences: ReaderPreferences? }
+        let resp: Resp = try await sendJSON(path: "/api/v1/preferences", method: "GET")
+        return resp.preferences
+    }
+
+    public func savePreferences(_ prefs: ReaderPreferences) async throws {
+        struct Payload: Encodable { let preferences: ReaderPreferences }
+        _ = try await sendRaw(path: "/api/v1/preferences", method: "PUT", body: Payload(preferences: prefs))
+    }
+
+    public func fetchExtractedFullText(entryId: Int) async throws -> String? {
+        struct Resp: Decodable { let plain_text: String }
+        let resp: Resp = try await sendJSON(path: "/api/v1/articles/\(entryId)/full-text", method: "GET")
+        let trimmed = resp.plain_text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? nil : trimmed
+    }
+
     // MARK: - HTTP Helpers
 
     private func sendJSON<T: Decodable>(

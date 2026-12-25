@@ -101,6 +101,25 @@ struct ClassicRootShellView: View {
                 .environment(store)
                 .environment(\.classicPalette, palette)
         }
+        .sheet(item: Binding<RSSEntry?>(
+            get: {
+                guard let id = store.pendingAskEntryID,
+                      let entry = store.allCachedEntriesByID[id] ?? store.entries.first(where: { $0.id == id }) else {
+                    return nil
+                }
+                return entry
+            },
+            set: { newValue in
+                if newValue == nil {
+                    store.pendingAskEntryID = nil
+                    store.pendingAskQuestion = nil
+                }
+            }
+        )) { entry in
+            AskArticleSheet(entry: entry, initialQuestion: store.pendingAskQuestion)
+                .environment(store)
+                .environment(\.classicPalette, palette)
+        }
         #if os(iOS)
         .background(keyboardShortcutsHost)
         #endif
@@ -348,6 +367,20 @@ struct ClassicRootShellView: View {
                 if let id = store.activeReaderEntryID { store.toggleBookmark(for: id) }
             }
             .keyboardShortcut("s", modifiers: [])
+            Button("") {
+                if let id = store.activeReaderEntryID,
+                   let entry = store.allCachedEntriesByID[id] ?? store.entries.first(where: { $0.id == id }),
+                   let url = URL(string: entry.url) {
+                    PlatformBrowser.open(url)
+                }
+            }
+            .keyboardShortcut("v", modifiers: [])
+            Button("") {
+                if let id = store.activeReaderEntryID { store.openAsk(for: id) }
+            }
+            .keyboardShortcut("a", modifiers: [])
+            Button("") { store.markAllAsRead() }
+                .keyboardShortcut("a", modifiers: [.shift])
             Button("") { store.isShowingTriage = true }
                 .keyboardShortcut("t", modifiers: [])
             Button("") { store.isSearchActive = true }

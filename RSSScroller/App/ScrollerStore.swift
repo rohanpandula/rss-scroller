@@ -31,6 +31,10 @@ final class ScrollerStore {
     var isShowingFollowing: Bool = false
     var isShowingAlerts: Bool = false
     var similarFeedsTarget: RSSFeed?
+    var pendingAskEntryID: Int?
+    var pendingAskQuestion: String?
+    var pendingSubscribeURL: String?
+    var prefsSyncStatus: String = "Local"
     var searchQuery: String = ""
     var isSearchActive: Bool = false
     var collapsedCategoryIDs: Set<Int> = []
@@ -81,6 +85,8 @@ final class ScrollerStore {
     private var activeBackend: (any FeedBackend)?
     private var undoDismissTask: Task<Void, Never>?
     private var searchDebounceTask: Task<Void, Never>?
+    private var prefsPushTask: Task<Void, Never>?
+    private var isApplyingRemotePrefs = false
     private var lastKnownStoryUpdateIDs: Set<Int> = []
     private var lastKnownWatchHitIDs: Set<Int> = []
 
@@ -179,6 +185,7 @@ final class ScrollerStore {
             isShowingServerSetup = true
             return
         }
+        await pullRemotePreferences()
         await syncAll(triggerServerRefresh: false)
     }
 
@@ -414,15 +421,23 @@ final class ScrollerStore {
     }
 
     func collapsedEntries(from list: [RSSEntry]) -> [RSSEntry] {
-        guard preferences.dedupeEnabled, !clusters.isEmpty else { return list }
+        var filtered = list
+        if preferences.hideYouTubeShorts {
+            filtered = filtered.filter { entry in
+                if entry.url.lowercased().contains("/shorts/") { return false }
+                if let vid = entry.youtubeVideoID, youtubeSummaries[vid]?.isShort == true { return false }
+                return true
+            }
+        }
+        guard preferences.dedupeEnabled, !clusters.isEmpty else { return filtered }
         var hiddenIDs: Set<Int> = []
-        let present = Set(list.map(\.id))
+        let present = Set(filtered.map(\.id))
         for c in clusters where c.memberIds.count >= 2 && present.contains(c.primaryArticleId) {
             for mid in c.memberIds where mid != c.primaryArticleId {
                 hiddenIDs.insert(mid)
             }
         }
-        return list.filter { !hiddenIDs.contains($0.id) }
+        return filtered.filter { !hiddenIDs.contains($0.id) }
     }
 
     func toggleClusterExpanded(_ clusterId: String) {
@@ -902,24 +917,39 @@ final class ScrollerStore {
 
     func fetchFullContent(for entryID: Int) async -> String? {
         if isDemoMode { return allCachedEntriesByID[entryID]?.content }
-        guard let backend = ensureBackend() else { return nil }
         isFetchingFullText = true
         defer { isFetchingFullText = false }
-        do {
-            let html = try await backend.fetchOriginalContent(entryId: entryID, updateContent: true)
-            guard !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-            if var existing = allCachedEntriesByID[entryID] {
-                existing.content = html
-                allCachedEntriesByID[entryID] = existing
+
+        var extracted: String?
+        if let backend = ensureBackend() {
+            do {
+                let html = try await backend.fetchOriginalContent(entryId: entryID, updateContent: true)
+                let trimmed = html.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty { extracted = trimmed }
+            } catch {
+                // Fall through to sidecar trafilatura extraction below
             }
-            if let idx = entries.firstIndex(where: { $0.id == entryID }) { entries[idx].content = html }
-            if let rIdx = activeReaderEntries.firstIndex(where: { $0.id == entryID }) { activeReaderEntries[rIdx].content = html }
-            await persistSnapshot()
-            return html
-        } catch {
+        }
+
+        if (extracted?.count ?? 0) < 400, let ai = makeAIClient() {
+            if let serverText = try? await ai.fetchExtractedFullText(entryId: entryID),
+               serverText.count > (extracted?.count ?? 0) {
+                extracted = serverText
+            }
+        }
+
+        guard let finalText = extracted, !finalText.isEmpty else {
             errorBanner = "Could not extract full article text."
             return nil
         }
+        if var existing = allCachedEntriesByID[entryID] {
+            existing.content = finalText
+            allCachedEntriesByID[entryID] = existing
+        }
+        if let idx = entries.firstIndex(where: { $0.id == entryID }) { entries[idx].content = finalText }
+        if let rIdx = activeReaderEntries.firstIndex(where: { $0.id == entryID }) { activeReaderEntries[rIdx].content = finalText }
+        await persistSnapshot()
+        return finalText
     }
 
     func performUndo() {
@@ -1032,6 +1062,44 @@ final class ScrollerStore {
         }
     }
 
+    func openAsk(for entryID: Int, question: String? = nil) {
+        pendingAskQuestion = question
+        pendingAskEntryID = entryID
+    }
+
+    func handleDeepLink(_ url: URL) {
+        guard url.scheme?.lowercased() == "rssscroller" else { return }
+        let action = (url.host ?? "").lowercased()
+        let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
+        let params = Dictionary(
+            uniqueKeysWithValues: (comps?.queryItems ?? []).compactMap { item -> (String, String)? in
+                guard let v = item.value else { return nil }
+                return (item.name, v)
+            }
+        )
+        switch action {
+        case "ask":
+            if let rawID = params["entry_id"], let id = Int(rawID) {
+                openAsk(for: id, question: params["q"])
+            }
+        case "article":
+            if let rawID = params["entry_id"], let id = Int(rawID) {
+                openArticleByID(id)
+            }
+        case "story":
+            isShowingFollowing = true
+        case "watch":
+            isShowingAlerts = true
+        case "subscribe":
+            if let feedURL = params["url"], feedURL.hasPrefix("http") {
+                pendingSubscribeURL = feedURL
+                isShowingAddFeed = true
+            }
+        default:
+            break
+        }
+    }
+
     func nextUnreadDestination() -> StreamDestination? {
         for feed in feeds where counters.unreadCount(forFeedId: feed.id) > 0 {
             let candidate = StreamDestination.feed(id: feed.id, title: feed.title)
@@ -1139,6 +1207,37 @@ final class ScrollerStore {
     private func persistPreferences() {
         if let data = try? JSONEncoder().encode(preferences) {
             UserDefaults.standard.set(data, forKey: preferencesKey)
+        }
+        guard !isApplyingRemotePrefs, !isDemoMode, makeAIClient() != nil else { return }
+        prefsPushTask?.cancel()
+        prefsPushTask = Task {
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled, let ai = makeAIClient() else { return }
+            do {
+                try await ai.savePreferences(preferences)
+                prefsSyncStatus = "Synced"
+            } catch {
+                prefsSyncStatus = "Local (offline)"
+            }
+        }
+    }
+
+    private func pullRemotePreferences() async {
+        guard let ai = makeAIClient() else { return }
+        do {
+            if let remote = try await ai.fetchPreferences() {
+                isApplyingRemotePrefs = true
+                preferences = remote
+                isApplyingRemotePrefs = false
+                if let data = try? JSONEncoder().encode(remote) {
+                    UserDefaults.standard.set(data, forKey: preferencesKey)
+                }
+            } else {
+                try await ai.savePreferences(preferences)
+            }
+            prefsSyncStatus = "Synced"
+        } catch {
+            prefsSyncStatus = "Local (offline)"
         }
     }
 

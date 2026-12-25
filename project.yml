@@ -40,6 +40,11 @@ targets:
         LSApplicationCategoryType: public.app-category.news
         LSRequiresIPhoneOS: true
         NSLocalNetworkUsageDescription: RSS Scroller connects to your self-hosted Miniflux and AI sidecar on your local network.
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Viewer
+            CFBundleURLName: com.rohanpandula.rssscroller
+            CFBundleURLSchemes:
+              - rssscroller
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         UIBackgroundModes:

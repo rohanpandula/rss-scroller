@@ -22,6 +22,10 @@ def extract_video_id(url: str) -> str | None:
     return m.group(1) if m else None
 
 
+def is_youtube_short_url(url: str) -> bool:
+    return "/shorts/" in (url or "").lower()
+
+
 def parse_json3_captions(data: dict[str, Any]) -> list[dict[str, Any]]:
     """Parse YouTube json3 caption payload into normalized transcript segments."""
     segments: list[dict[str, Any]] = []
@@ -219,6 +223,7 @@ async def get_or_build_youtube_summary(
     title: str = "",
     channel_title: str = "",
     fallback_description: str = "",
+    url: str = "",
     force: bool = False,
 ) -> dict[str, Any]:
     if not force:
@@ -226,8 +231,45 @@ async def get_or_build_youtube_summary(
         if cached and cached.get("summary"):
             return cached
 
+    # Skip YouTube Shorts by URL immediately (no scraping or LLM spend)
+    if is_youtube_short_url(url):
+        store.save_youtube_cache(
+            video_id=video_id,
+            channel_title=channel_title,
+            duration_seconds=0,
+            summary="YouTube Short (skipped)",
+            transcript_segments=[],
+            is_short=True,
+        )
+        return store.get_youtube_cache(video_id) or {
+            "video_id": video_id,
+            "channel_title": channel_title,
+            "duration_seconds": 0,
+            "summary": "YouTube Short (skipped)",
+            "transcript_segments": [],
+            "is_short": True,
+        }
+
     # Tier 1: Fast watch-page duration + youtube-transcript-api
     duration = await _fetch_duration_seconds(video_id)
+    if 0 < duration <= 65:
+        store.save_youtube_cache(
+            video_id=video_id,
+            channel_title=channel_title,
+            duration_seconds=duration,
+            summary="YouTube Short (skipped)",
+            transcript_segments=[],
+            is_short=True,
+        )
+        return store.get_youtube_cache(video_id) or {
+            "video_id": video_id,
+            "channel_title": channel_title,
+            "duration_seconds": duration,
+            "summary": "YouTube Short (skipped)",
+            "transcript_segments": [],
+            "is_short": True,
+        }
+
     segments = _fetch_transcript_segments(video_id)
 
     # Tier 2: yt-dlp metadata + in-memory json3 captions fallback
@@ -235,6 +277,23 @@ async def get_or_build_youtube_summary(
         ytdlp_duration, ytdlp_segments = await _fetch_ytdlp_metadata_and_segments(video_id)
         if duration == 0 and ytdlp_duration > 0:
             duration = ytdlp_duration
+        if 0 < duration <= 65:
+            store.save_youtube_cache(
+                video_id=video_id,
+                channel_title=channel_title,
+                duration_seconds=duration,
+                summary="YouTube Short (skipped)",
+                transcript_segments=[],
+                is_short=True,
+            )
+            return store.get_youtube_cache(video_id) or {
+                "video_id": video_id,
+                "channel_title": channel_title,
+                "duration_seconds": duration,
+                "summary": "YouTube Short (skipped)",
+                "transcript_segments": [],
+                "is_short": True,
+            }
         if not segments and ytdlp_segments:
             segments = ytdlp_segments
 
@@ -267,6 +326,7 @@ async def get_or_build_youtube_summary(
         duration_seconds=duration,
         summary=summary,
         transcript_segments=segments,
+        is_short=False,
     )
     return store.get_youtube_cache(video_id) or {
         "video_id": video_id,
@@ -274,4 +334,5 @@ async def get_or_build_youtube_summary(
         "duration_seconds": duration,
         "summary": summary,
         "transcript_segments": segments,
+        "is_short": False,
     }

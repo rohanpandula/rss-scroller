@@ -9,7 +9,9 @@ from app.dedupe import compute_clusters, canonical_url
 from app.llm import LLMClient, hash_embed
 from app.storage import IntelligenceStore
 from app.triage import compute_triage_scores
-from app.youtube import extract_video_id, parse_json3_captions
+from app.youtube import extract_video_id, is_youtube_short_url, parse_json3_captions
+from app.main import build_deep_link_url
+from app.notify import build_deep_link_buttons
 
 
 class StubLLM:
@@ -102,6 +104,28 @@ def test_llm_chat_chain_order_and_cooldown():
     client._mark_failure("vercel_chat", 401)
     assert client._is_cooled_down("vercel_chat") is True
     assert client._is_cooled_down("ai_local") is False
+
+    # Long prompts promote large-context cloud DeepSeek ahead of ai.local when Office isn't active
+    long_chain = [c.label for c in client._candidates("smart", prompt_chars=9000, office_ready=False)]
+    assert long_chain[0] == "vercel:deepseek/deepseek-v4.1-flash"
+    assert long_chain[1] == "mixlayer:deepseek/deepseek-v4.1-flash"
+    assert long_chain[2] == "ai.local:local-model"
+
+
+def test_youtube_shorts_and_deep_links_and_prefs():
+    assert is_youtube_short_url("https://www.youtube.com/shorts/abc12345678") is True
+    assert is_youtube_short_url("https://www.youtube.com/watch?v=abc12345678") is False
+
+    dl = build_deep_link_url("ask", {"entry_id": "42", "q": "Key facts?", "evil": "x"})
+    assert dl == "rssscroller://ask?entry_id=42&q=Key+facts%3F"
+    btns = build_deep_link_buttons("https://example.com", entry_id=42, source_url="https://news.ycombinator.com", ask_prompt="Why?")
+    assert btns[0][0]["text"] == "Ask AI"
+    assert "open/ask?entry_id=42" in btns[0][0]["url"]
+
+    with tempfile.TemporaryDirectory() as tmp:
+        st = IntelligenceStore(os.path.join(tmp, "p.db"))
+        st.save_preferences({"hideYouTubeShorts": True, "density": "compact"})
+        assert st.get_preferences() == {"hideYouTubeShorts": True, "density": "compact"}
 
 
 def test_chunked_youtube_transcript_retrieval():

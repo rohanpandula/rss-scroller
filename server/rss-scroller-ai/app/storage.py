@@ -142,6 +142,7 @@ class IntelligenceStore:
                 duration_seconds INTEGER NOT NULL DEFAULT 0,
                 summary TEXT NOT NULL DEFAULT '',
                 transcript_json TEXT NOT NULL DEFAULT '[]',
+                is_short INTEGER NOT NULL DEFAULT 0,
                 updated_at TEXT NOT NULL
             );
 
@@ -179,6 +180,15 @@ class IntelligenceStore:
             );
             """
         )
+        # Non-destructive column migrations for existing databases
+        for ddl in (
+            "ALTER TABLE youtube_cache ADD COLUMN is_short INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE articles ADD COLUMN full_text_fetched INTEGER NOT NULL DEFAULT 0",
+        ):
+            try:
+                self._conn.execute(ddl)
+            except sqlite3.OperationalError:
+                pass
         self._conn.commit()
 
     def set_meta(self, key: str, value: str) -> None:
@@ -630,24 +640,78 @@ class IntelligenceStore:
             )
             self._conn.commit()
 
+    # Full-text extraction queue & preference sync
+    def get_articles_needing_full_text(self, limit: int = 12, min_chars: int = 450) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT * FROM articles
+                WHERE is_youtube = 0
+                  AND COALESCE(full_text_fetched, 0) = 0
+                  AND LENGTH(plain_text) < ?
+                  AND url LIKE 'http%'
+                ORDER BY published_at DESC
+                LIMIT ?
+                """,
+                (min_chars, limit),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def update_article_full_text(self, article_id: int, plain_text: str) -> bool:
+        now = _now_iso()
+        with self._lock:
+            row = self._conn.execute("SELECT plain_text FROM articles WHERE id=?", (article_id,)).fetchone()
+            if not row:
+                return False
+            old_len = len(str(row["plain_text"] or ""))
+            if plain_text and len(plain_text) > old_len + 120:
+                words = max(1, len(plain_text.split()))
+                est_min = max(1, round(words / 220))
+                self._conn.execute(
+                    "UPDATE articles SET plain_text=?, reading_time=?, full_text_fetched=1, updated_at=? WHERE id=?",
+                    (plain_text, est_min, now, article_id),
+                )
+                # Force re-embedding with the fuller content on next pass
+                self._conn.execute("DELETE FROM embeddings WHERE article_id=?", (article_id,))
+                self._conn.commit()
+                return True
+            self._conn.execute("UPDATE articles SET full_text_fetched=1, updated_at=? WHERE id=?", (now, article_id))
+            self._conn.commit()
+            return False
+
+    def get_preferences(self) -> dict[str, Any] | None:
+        raw = self.get_meta("reader_preferences_json", "")
+        if not raw:
+            return None
+        try:
+            data = json.loads(raw)
+            return data if isinstance(data, dict) else None
+        except Exception:
+            return None
+
+    def save_preferences(self, data: dict[str, Any]) -> None:
+        self.set_meta("reader_preferences_json", json.dumps(data))
+
     # YouTube Cache
     def get_youtube_cache(self, video_id: str) -> dict[str, Any] | None:
         with self._lock:
             r = self._conn.execute("SELECT * FROM youtube_cache WHERE video_id=?", (video_id,)).fetchone()
         if not r:
             return None
+        is_short = bool(r["is_short"]) if "is_short" in r.keys() else False
         return {
             "video_id": str(r["video_id"]),
             "channel_title": str(r["channel_title"]),
             "duration_seconds": int(r["duration_seconds"]),
             "summary": str(r["summary"]),
             "transcript_segments": json.loads(r["transcript_json"] or "[]"),
+            "is_short": is_short,
             "updated_at": str(r["updated_at"]),
         }
 
     def get_all_youtube_summaries(self) -> list[dict[str, Any]]:
         with self._lock:
-            rows = self._conn.execute("SELECT video_id, channel_title, duration_seconds, summary, updated_at FROM youtube_cache").fetchall()
+            rows = self._conn.execute("SELECT video_id, channel_title, duration_seconds, summary, is_short, updated_at FROM youtube_cache").fetchall()
         return [
             {
                 "video_id": str(r["video_id"]),
@@ -655,6 +719,7 @@ class IntelligenceStore:
                 "duration_seconds": int(r["duration_seconds"]),
                 "summary": str(r["summary"]),
                 "transcript_segments": [],
+                "is_short": bool(r["is_short"]),
                 "updated_at": str(r["updated_at"]),
             }
             for r in rows
@@ -667,20 +732,22 @@ class IntelligenceStore:
         duration_seconds: int,
         summary: str,
         transcript_segments: list[dict[str, Any]],
+        is_short: bool = False,
     ) -> None:
         with self._lock:
             self._conn.execute(
                 """
-                INSERT INTO youtube_cache(video_id, channel_title, duration_seconds, summary, transcript_json, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO youtube_cache(video_id, channel_title, duration_seconds, summary, transcript_json, is_short, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(video_id) DO UPDATE SET
                     channel_title=excluded.channel_title,
                     duration_seconds=excluded.duration_seconds,
                     summary=excluded.summary,
                     transcript_json=excluded.transcript_json,
+                    is_short=excluded.is_short,
                     updated_at=excluded.updated_at
                 """,
-                (video_id, channel_title, int(duration_seconds), summary, json.dumps(transcript_segments), _now_iso()),
+                (video_id, channel_title, int(duration_seconds), summary, json.dumps(transcript_segments), 1 if is_short else 0, _now_iso()),
             )
             self._conn.commit()
 

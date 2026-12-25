@@ -83,6 +83,11 @@ struct AddFeedView: View {
             }
             .onAppear {
                 selectedCategoryId = store.categories.first?.id ?? 0
+                if let pending = store.pendingSubscribeURL, !pending.isEmpty {
+                    inputURL = pending
+                    tab = .urlOrYouTube
+                    store.pendingSubscribeURL = nil
+                }
             }
         }
     }

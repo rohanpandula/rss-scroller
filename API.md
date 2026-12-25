@@ -27,3 +27,9 @@ All `/api/v1/*` routes require `Authorization: Bearer <RSS_SCROLLER_AI_TOKEN>`. 
 | | `PATCH / DELETE /api/v1/watch-queries/{id}` | Tune sensitivity, mute/unmute, or delete |
 | | `POST /api/v1/watch-queries/evaluate` | Evaluate active watch queries immediately |
 | | `POST /api/v1/watch-queries/hits/{id}/feedback` | `{ feedback: "good" \| "not_a_match" }` — tunes `threshold_offset` |
+
+## Cross-Device Sync, Full-Text & Deep-Links
+- `GET / PUT /api/v1/preferences` — Sync `ReaderPreferences` across iPhone, iPhone Duo, iPad, and Mac.
+- `GET /api/v1/articles/{entry_id}/full-text` — On-demand `trafilatura` full-text extraction for snippet-only feeds.
+- `POST /api/v1/notifications/test` — Send a test Telegram alert with `Ask AI` and `Open` deep-link buttons.
+- `GET /open/{action}` — Public HTML redirector (`ask`, `article`, `story`, `watch`, `subscribe`) that launches `rssscroller://...`.

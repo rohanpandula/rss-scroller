@@ -1,18 +1,24 @@
 from __future__ import annotations
 
 import asyncio
+import html
+import json
 from contextlib import asynccontextmanager
 from typing import Any
+from urllib.parse import urlencode
 
-from fastapi import Depends, FastAPI, Header, HTTPException, status
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel, Field
 
 from .ask import ask_article
 from .config import Settings
 from .dedupe import compute_clusters
 from .discovery import discover_feeds_by_topic, discover_similar_feeds
+from .extractor import extract_full_text
 from .following import check_followed_stories, follow_story_from_article, list_followed_stories
 from .llm import LLMClient
+from .notify import send_telegram_alert
 from .storage import IntelligenceStore
 from .sync_worker import background_sync_loop, html_to_plain_text, run_sync_cycle
 from .triage import compute_triage_scores
@@ -36,7 +42,61 @@ async def lifespan(_: FastAPI):
         pass
 
 
-app = FastAPI(title="RSS Scroller Intelligence API", version="1.1.0", lifespan=lifespan)
+app = FastAPI(title="RSS Scroller Intelligence API", version="1.2.0", lifespan=lifespan)
+
+ALLOWED_OPEN_ACTIONS = {"ask", "article", "story", "watch", "subscribe"}
+ALLOWED_OPEN_PARAMS = {"entry_id", "q", "url", "story_id", "query_id"}
+
+
+def build_deep_link_url(action: str, params: dict[str, str]) -> str:
+    safe_action = action.lower().strip()
+    if safe_action not in ALLOWED_OPEN_ACTIONS:
+        raise ValueError("Unsupported action")
+    clean: dict[str, str] = {}
+    for k, v in params.items():
+        if k not in ALLOWED_OPEN_PARAMS:
+            continue
+        if k in ("entry_id", "story_id", "query_id"):
+            if v.isdigit():
+                clean[k] = v
+        elif k == "url":
+            if v.startswith(("http://", "https://")):
+                clean[k] = v[:500]
+        else:
+            clean[k] = v[:240]
+    qs = f"?{urlencode(clean)}" if clean else ""
+    return f"rssscroller://{safe_action}{qs}"
+
+
+@app.get("/open/{action}", response_class=HTMLResponse)
+async def open_deep_link(action: str, request: Request) -> HTMLResponse:
+    try:
+        deep_url = build_deep_link_url(action, dict(request.query_params))
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Unknown action")
+    esc = html.escape(deep_url, quote=True)
+    body = f"""<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="refresh" content="0;url={esc}">
+<title>Opening RSS Scroller…</title>
+<style>
+  body{{font-family:-apple-system,BlinkMacSystemFont,sans-serif;background:#16181A;color:#F1F3F5;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;text-align:center;padding:24px}}
+  a{{display:inline-block;margin-top:16px;padding:12px 24px;border-radius:999px;background:#2BB24C;color:#fff;text-decoration:none;font-weight:600}}
+</style>
+</head>
+<body>
+  <main>
+    <h2>Opening RSS Scroller…</h2>
+    <p>If the app didn’t open automatically, tap below.</p>
+    <a href="{esc}">Open in RSS Scroller</a>
+  </main>
+  <script>window.location.href = {json.dumps(deep_url)};</script>
+</body>
+</html>"""
+    return HTMLResponse(content=body)
 
 
 def require_token(authorization: str | None = Header(default=None)) -> None:
@@ -285,10 +345,58 @@ async def youtube_resolve(payload: YouTubeResolveRequest) -> dict[str, str]:
 
 
 @app.get("/api/v1/youtube/{video_id}", dependencies=[Depends(require_token)])
-async def youtube_detail(video_id: str, title: str = "", channel_title: str = "", force: bool = False) -> dict[str, Any]:
+async def youtube_detail(video_id: str, title: str = "", channel_title: str = "", url: str = "", force: bool = False) -> dict[str, Any]:
     return await get_or_build_youtube_summary(
-        store, llm, video_id, title=title, channel_title=channel_title, force=force
+        store, llm, video_id, title=title, channel_title=channel_title, url=url, force=force
     )
+
+
+@app.get("/api/v1/articles/{entry_id}/full-text", dependencies=[Depends(require_token)])
+async def article_full_text(entry_id: int) -> dict[str, Any]:
+    art = store.get_article(entry_id)
+    if not art:
+        raise HTTPException(status_code=404, detail="Article not found")
+    url = str(art.get("url") or "")
+    text = str(art.get("plain_text") or "")
+    if not bool(art.get("full_text_fetched")) and url.startswith(("http://", "https://")):
+        extracted = await extract_full_text(url)
+        if extracted:
+            store.update_article_full_text(entry_id, extracted)
+            text = extracted if len(extracted) > len(text) else text
+    return {"entry_id": entry_id, "plain_text": text}
+
+
+@app.get("/api/v1/preferences", dependencies=[Depends(require_token)])
+async def get_preferences() -> dict[str, Any]:
+    return {"preferences": store.get_preferences()}
+
+
+@app.put("/api/v1/preferences", dependencies=[Depends(require_token)])
+async def put_preferences(payload: dict[str, Any]) -> dict[str, Any]:
+    prefs = payload.get("preferences") if isinstance(payload.get("preferences"), dict) else payload
+    if not isinstance(prefs, dict):
+        raise HTTPException(status_code=400, detail="Expected preferences object")
+    store.save_preferences(prefs)
+    return {"status": "saved"}
+
+
+@app.post("/api/v1/notifications/test", dependencies=[Depends(require_token)])
+async def test_notification() -> dict[str, Any]:
+    recent = store.get_articles(limit=1)
+    sample = recent[0] if recent else None
+    entry_id = int(sample["id"]) if sample else None
+    title = str(sample["title"]) if sample else "RSS Scroller test alert"
+    source_url = str(sample["url"]) if sample else ""
+    sent = await send_telegram_alert(
+        settings,
+        kind="RSS Scroller Test",
+        title=title,
+        one_liner="Tap Ask AI below to jump straight into this article inside the app.",
+        entry_id=entry_id,
+        source_url=source_url,
+        ask_prompt="Summarize the key points in 3 bullets.",
+    )
+    return {"sent": sent, "entry_id": entry_id}
 
 
 # Feature 7: Watch queries

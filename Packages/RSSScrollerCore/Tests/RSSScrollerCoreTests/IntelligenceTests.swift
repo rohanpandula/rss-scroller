@@ -127,4 +127,17 @@ final class IntelligenceTests: XCTestCase {
         XCTAssertEqual(cfg.provider, .miniflux)
         XCTAssertEqual(cfg.aiServerURLString, "http://localhost:8196")
     }
+
+    func testShortsAndPreferencesBackwardCompat() throws {
+        let legacyYT = #"{"video_id":"abc12345678","channel_title":"C","duration_seconds":45,"summary":"Short","transcript_segments":[],"updated_at":""}"#
+        let yt = try JSONDecoder().decode(YouTubeSummary.self, from: Data(legacyYT.utf8))
+        XCTAssertFalse(yt.isShort)
+
+        let shortYT = #"{"video_id":"abc12345678","channel_title":"C","duration_seconds":45,"summary":"Short","is_short":true,"transcript_segments":[],"updated_at":""}"#
+        let yt2 = try JSONDecoder().decode(YouTubeSummary.self, from: Data(shortYT.utf8))
+        XCTAssertTrue(yt2.isShort)
+
+        let prefs = try JSONDecoder().decode(ReaderPreferences.self, from: Data("{}".utf8))
+        XCTAssertTrue(prefs.hideYouTubeShorts)
+    }
 }

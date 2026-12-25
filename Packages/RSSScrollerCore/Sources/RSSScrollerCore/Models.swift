@@ -683,6 +683,7 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
     public var safariReaderMode: Bool
     public var autoFetchFullTextWhenShort: Bool
     public var dedupeEnabled: Bool
+    public var hideYouTubeShorts: Bool
     public var perFeedViewOverrides: [Int: FeedViewMode]
     public var perFeedDirectBrowser: Set<Int>
 
@@ -707,6 +708,7 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
         safariReaderMode: Bool = false,
         autoFetchFullTextWhenShort: Bool = false,
         dedupeEnabled: Bool = true,
+        hideYouTubeShorts: Bool = true,
         perFeedViewOverrides: [Int: FeedViewMode] = [:],
         perFeedDirectBrowser: Set<Int> = []
     ) {
@@ -730,6 +732,7 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
         self.safariReaderMode = safariReaderMode
         self.autoFetchFullTextWhenShort = autoFetchFullTextWhenShort
         self.dedupeEnabled = dedupeEnabled
+        self.hideYouTubeShorts = hideYouTubeShorts
         self.perFeedViewOverrides = perFeedViewOverrides
         self.perFeedDirectBrowser = perFeedDirectBrowser
     }
@@ -756,6 +759,7 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
         safariReaderMode = try c.decodeIfPresent(Bool.self, forKey: .safariReaderMode) ?? false
         autoFetchFullTextWhenShort = try c.decodeIfPresent(Bool.self, forKey: .autoFetchFullTextWhenShort) ?? false
         dedupeEnabled = try c.decodeIfPresent(Bool.self, forKey: .dedupeEnabled) ?? true
+        hideYouTubeShorts = try c.decodeIfPresent(Bool.self, forKey: .hideYouTubeShorts) ?? true
         perFeedViewOverrides = try c.decodeIfPresent([Int: FeedViewMode].self, forKey: .perFeedViewOverrides) ?? [:]
         perFeedDirectBrowser = try c.decodeIfPresent(Set<Int>.self, forKey: .perFeedDirectBrowser) ?? []
     }

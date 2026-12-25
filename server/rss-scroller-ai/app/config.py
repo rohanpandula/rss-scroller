@@ -30,6 +30,10 @@ class Settings:
     mixlayer_key: str = ""
     mixlayer_fast_model: str = "qwen/qwen3.5-4b-free"
     mixlayer_smart_model: str = "deepseek/deepseek-v4.1-flash"
+    # Optional Telegram alert delivery + public deep-link base URL
+    telegram_bot_token: str = ""
+    telegram_chat_id: str = ""
+    public_base_url: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -58,4 +62,7 @@ class Settings:
             mixlayer_key=os.getenv("MIXLAYER_API_KEY", "").strip(),
             mixlayer_fast_model=os.getenv("MIXLAYER_FAST_MODEL", "qwen/qwen3.5-4b-free").strip(),
             mixlayer_smart_model=os.getenv("MIXLAYER_SMART_MODEL", "deepseek/deepseek-v4.1-flash").strip(),
+            telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN", "").strip(),
+            telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID", "").strip(),
+            public_base_url=os.getenv("PUBLIC_BASE_URL", "").rstrip("/"),
         )

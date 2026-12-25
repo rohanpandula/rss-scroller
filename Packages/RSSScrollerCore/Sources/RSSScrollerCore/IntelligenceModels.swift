@@ -322,6 +322,7 @@ public struct YouTubeSummary: Codable, Identifiable, Hashable, Sendable {
     public let durationSeconds: Int
     public let summary: String
     public let transcriptSegments: [TranscriptSegment]
+    public let isShort: Bool
     public let updatedAt: String
 
     public init(
@@ -330,6 +331,7 @@ public struct YouTubeSummary: Codable, Identifiable, Hashable, Sendable {
         durationSeconds: Int = 0,
         summary: String = "",
         transcriptSegments: [TranscriptSegment] = [],
+        isShort: Bool = false,
         updatedAt: String = ""
     ) {
         self.videoId = videoId
@@ -337,7 +339,19 @@ public struct YouTubeSummary: Codable, Identifiable, Hashable, Sendable {
         self.durationSeconds = durationSeconds
         self.summary = summary
         self.transcriptSegments = transcriptSegments
+        self.isShort = isShort
         self.updatedAt = updatedAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        videoId = try c.decode(String.self, forKey: .videoId)
+        channelTitle = try c.decodeIfPresent(String.self, forKey: .channelTitle) ?? ""
+        durationSeconds = try c.decodeIfPresent(Int.self, forKey: .durationSeconds) ?? 0
+        summary = try c.decodeIfPresent(String.self, forKey: .summary) ?? ""
+        transcriptSegments = try c.decodeIfPresent([TranscriptSegment].self, forKey: .transcriptSegments) ?? []
+        isShort = try c.decodeIfPresent(Bool.self, forKey: .isShort) ?? false
+        updatedAt = try c.decodeIfPresent(String.self, forKey: .updatedAt) ?? ""
     }
 
     enum CodingKeys: String, CodingKey {
@@ -346,6 +360,7 @@ public struct YouTubeSummary: Codable, Identifiable, Hashable, Sendable {
         case durationSeconds = "duration_seconds"
         case summary
         case transcriptSegments = "transcript_segments"
+        case isShort = "is_short"
         case updatedAt = "updated_at"
     }
 

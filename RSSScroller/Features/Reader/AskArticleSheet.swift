@@ -4,6 +4,7 @@ import SwiftUI
 struct AskArticleSheet: View {
     let entry: RSSEntry
     var initialPassage: String = ""
+    var initialQuestion: String? = nil
 
     @Environment(ScrollerStore.self) private var store
     @Environment(\.classicPalette) private var palette
@@ -13,6 +14,7 @@ struct AskArticleSheet: View {
     @State private var response: AskResponse?
     @State private var isAsking = false
     @State private var errorMessage: String?
+    @State private var didAutoSubmit = false
 
     private var prompts: [String] {
         entry.isYouTubeVideo
@@ -129,6 +131,13 @@ struct AskArticleSheet: View {
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
+                }
+            }
+            .onAppear {
+                if !didAutoSubmit, let q = initialQuestion?.trimmingCharacters(in: .whitespacesAndNewlines), !q.isEmpty {
+                    didAutoSubmit = true
+                    question = q
+                    submit(q)
                 }
             }
         }

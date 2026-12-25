@@ -77,6 +77,7 @@ class LLMClient:
         self.last_chat_backend: str = ""
         self.last_embed_backend: str = ""
         self._cooldown_until: dict[str, float] = {}
+        self._office_ready_cache: tuple[float, bool] = (0.0, False)
 
     def _is_cooled_down(self, key: str) -> bool:
         return time.monotonic() < self._cooldown_until.get(key, 0.0)
@@ -85,27 +86,61 @@ class LLMClient:
         seconds = 300.0 if status_code in (401, 403) else 60.0
         self._cooldown_until[key] = time.monotonic() + seconds
 
-    def _candidates(self, tier: str = "fast") -> list[_ChatCandidate]:
+    async def _ai_local_office_ready(self) -> bool:
+        now = time.monotonic()
+        cached_at, cached_val = self._office_ready_cache
+        if now < cached_at:
+            return cached_val
+        s = self.settings
+        if not s.ai_local_url:
+            return False
+        root = re.sub(r"/v1/?$", "", s.ai_local_url)
+        headers: dict[str, str] = {}
+        if s.ai_local_host:
+            headers["Host"] = s.ai_local_host
+        if s.ai_local_key:
+            headers["Authorization"] = f"Bearer {s.ai_local_key}"
+        ready = False
+        try:
+            async with httpx.AsyncClient(timeout=1.5) as client:
+                resp = await client.get(f"{root}/model-status", headers=headers)
+                if resp.status_code == 200:
+                    data = resp.json()
+                    state = str(data.get("state") or "").lower()
+                    current = str(data.get("current") or "").lower()
+                    ready = state in ("ready", "idle", "loaded") and ("office" in current or bool(current))
+        except Exception:
+            ready = False
+        self._office_ready_cache = (now + 20.0, ready)
+        return ready
+
+    def _candidates(
+        self,
+        tier: str = "fast",
+        *,
+        prompt_chars: int = 0,
+        office_ready: bool = True,
+    ) -> list[_ChatCandidate]:
         s = self.settings
         out: list[_ChatCandidate] = []
 
-        # 1. Always prefer ai.local first when configured
-        if s.ai_local_url:
-            out.append(
-                _ChatCandidate(
-                    key="ai_local",
-                    kind="openai",
-                    label=f"ai.local:{s.ai_local_model}",
-                    base_url=s.ai_local_url,
-                    model=s.ai_local_model,
-                    api_key=s.ai_local_key,
-                    host_header=s.ai_local_host,
-                    disable_reasoning=True,  # Prevents qwen3.5 thinking from returning empty content
-                    timeout=45.0,
-                )
+        ai_local_cand = (
+            _ChatCandidate(
+                key="ai_local",
+                kind="openai",
+                label=f"ai.local:{s.ai_local_model}",
+                base_url=s.ai_local_url,
+                model=s.ai_local_model,
+                api_key=s.ai_local_key,
+                host_header=s.ai_local_host,
+                disable_reasoning=True,  # Prevents qwen3.5 thinking from returning empty content
+                timeout=45.0,
             )
+            if s.ai_local_url
+            else None
+        )
 
-        # 2. Tiered cloud failovers
+        # Tiered cloud failovers
         vercel = (
             _ChatCandidate(
                 key="vercel_chat",
@@ -149,14 +184,25 @@ class LLMClient:
             else None
         )
 
-        if tier == "smart":
-            for cand in (vercel, ml_smart, ml_fast):
+        # Guard Tower Ollama's 4096-token window: if prompt is long and Office isn't active,
+        # prefer large-context cloud DeepSeek ahead of ai.local so prompts aren't truncated.
+        prefer_large_cloud = prompt_chars > 7500 and not office_ready
+
+        if prefer_large_cloud:
+            for cand in (vercel, ml_smart, ai_local_cand, ml_fast):
                 if cand is not None:
                     out.append(cand)
         else:
-            for cand in (ml_fast, vercel, ml_smart):
-                if cand is not None:
-                    out.append(cand)
+            if ai_local_cand is not None:
+                out.append(ai_local_cand)
+            if tier == "smart":
+                for cand in (vercel, ml_smart, ml_fast):
+                    if cand is not None:
+                        out.append(cand)
+            else:
+                for cand in (ml_fast, vercel, ml_smart):
+                    if cand is not None:
+                        out.append(cand)
 
         # 3. Legacy single OpenAI-compatible override if configured
         if s.llm_provider == "openai" and s.llm_base_url:
@@ -338,8 +384,10 @@ class LLMClient:
             {"role": "system", "content": system},
             {"role": "user", "content": user},
         ]
+        prompt_chars = len(system) + len(user)
+        office_ready = await self._ai_local_office_ready() if prompt_chars > 7500 else True
         last_err: Exception | None = None
-        for cand in self._candidates(tier=tier):
+        for cand in self._candidates(tier=tier, prompt_chars=prompt_chars, office_ready=office_ready):
             if self._is_cooled_down(cand.key):
                 continue
             try:
@@ -370,8 +418,10 @@ class LLMClient:
             {"role": "system", "content": system + "\nRespond with valid JSON only."},
             {"role": "user", "content": user},
         ]
+        prompt_chars = len(system) + len(user)
+        office_ready = await self._ai_local_office_ready() if prompt_chars > 7500 else True
         last_err: Exception | None = None
-        for cand in self._candidates(tier=tier):
+        for cand in self._candidates(tier=tier, prompt_chars=prompt_chars, office_ready=office_ready):
             if self._is_cooled_down(cand.key):
                 continue
             try:
