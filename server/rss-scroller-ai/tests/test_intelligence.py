@@ -8,11 +8,11 @@ from app.config import Settings
 from app.dedupe import compute_clusters, canonical_url
 from app.llm import LLMClient, hash_embed
 from app.storage import IntelligenceStore
-from app.triage import compute_triage_scores
+from app.triage import compute_taste_profile, compute_triage_scores
 from app.youtube import extract_video_id, is_youtube_short_url, parse_json3_captions
 from app.discovery import _exa_results_to_candidates
 from app.exa_client import exa_find_similar, exa_get_contents, exa_search
-from app.x_feed import chunk_handle_queries, expand_tweet_urls, render_x_rss
+from app.x_feed import chunk_handle_queries, expand_tweet_urls, is_slop_post, passes_breakout_gate, render_x_rss
 from app.main import build_deep_link_url
 from app.notify import build_deep_link_buttons
 
@@ -166,6 +166,30 @@ def test_x_feed_helpers():
     )
     assert "A &amp; B &lt;test&gt;" in xml
     assert "]]]]><![CDATA[>" in xml
+
+
+def test_for_you_slop_filter_breakout_gate_and_handle_affinity():
+    assert is_slop_post("you may need to save this\nClaude - coding") is True
+    assert is_slop_post("@grok watch this explode") is True
+    assert is_slop_post("Released open-weights 32B coding model with full benchmarks on SWE-bench.") is False
+
+    assert passes_breakout_gate({"text": "Great release with weights", "followers": 1000, "likes": 500, "bookmarks": 0, "retweets": 10}) is False
+    assert passes_breakout_gate({"text": "Great release with weights", "followers": 25000, "likes": 400, "bookmarks": 50, "retweets": 20}) is True
+    assert passes_breakout_gate({"text": "bookmark this thread", "followers": 50000, "likes": 1000, "bookmarks": 500, "retweets": 100}) is False
+
+    with tempfile.TemporaryDirectory() as tmp:
+        st = IntelligenceStore(os.path.join(tmp, "taste.db"))
+        st.upsert_articles([
+            {"id": 101, "feed_id": 17, "title": "Cool chip", "url": "https://x.com/karpathy/status/12345", "author": "@karpathy", "plain_text": "LLM", "published_at": "2026-12-25T10:00:00Z"},
+            {"id": 102, "feed_id": 17, "title": "Spam", "url": "https://x.com/noisyacct/status/999", "author": "@noisyacct", "plain_text": "Spam", "published_at": "2026-12-25T10:00:00Z"},
+        ])
+        st.save_embeddings([(101, np.array([1.0, 0.0], dtype=np.float32), "stub")])
+        st.add_feedback(101, 17, "save", 1.0)
+        st.add_feedback(102, 17, "triage_skip", 1.0)
+        pref, affinity = compute_taste_profile(st)
+        assert pref is not None and pref[0] > 0.9
+        assert affinity.get("karpathy", 0) > 2.0
+        assert affinity.get("noisyacct", 0) <= -2.5
 
 
 def test_chunked_youtube_transcript_retrieval():

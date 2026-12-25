@@ -23,7 +23,7 @@ from .storage import IntelligenceStore
 from .sync_worker import background_sync_loop, html_to_plain_text, run_sync_cycle
 from .triage import compute_triage_scores
 from .watch import create_query, evaluate_watch_queries, list_watch_queries
-from .x_feed import build_trending_x_items, get_x_config, load_cached_x_items, render_x_rss, save_x_config
+from .x_feed import build_trending_x_items, get_x_config, get_x_learned_state, load_cached_x_items, render_x_rss, save_x_config
 from .youtube import extract_video_id, get_or_build_youtube_summary, resolve_youtube_channel
 
 settings = Settings.from_env()
@@ -43,7 +43,7 @@ async def lifespan(_: FastAPI):
         pass
 
 
-app = FastAPI(title="RSS Scroller Intelligence API", version="1.4.0", lifespan=lifespan)
+app = FastAPI(title="RSS Scroller Intelligence API", version="1.5.0", lifespan=lifespan)
 
 ALLOWED_OPEN_ACTIONS = {"ask", "article", "story", "watch", "subscribe"}
 ALLOWED_OPEN_PARAMS = {"entry_id", "q", "url", "story_id", "query_id"}
@@ -430,6 +430,11 @@ async def x_get_config() -> dict[str, Any]:
 async def x_put_config(payload: dict[str, Any]) -> dict[str, Any]:
     save_x_config(store, payload)
     return get_x_config(settings, store)
+
+
+@app.get("/api/v1/x/learned", dependencies=[Depends(require_token)])
+async def x_learned_state() -> dict[str, Any]:
+    return get_x_learned_state(settings, store)
 
 
 # Feature 7: Watch queries

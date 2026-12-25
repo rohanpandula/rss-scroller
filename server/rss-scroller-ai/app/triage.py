@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+import re
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -8,6 +9,60 @@ from typing import Any
 import numpy as np
 
 from .storage import IntelligenceStore
+
+X_STATUS_RE = re.compile(r"https?://(?:x|twitter)\.com/([A-Za-z0-9_]{1,15})/status/", re.I)
+
+
+def compute_taste_profile(store: IntelligenceStore) -> tuple[np.ndarray | None, dict[str, float]]:
+    """Compute 30-day half-life semantic preference vector and per-X-handle affinity."""
+    events = store.get_feedback_events(limit=2500)
+    if not events:
+        return None, {}
+
+    now = time.time()
+    half_life_sec = 30 * 24 * 3600.0
+    pref_vec: np.ndarray | None = None
+    handle_affinity: dict[str, float] = {}
+
+    ev_article_ids = list({int(e["article_id"]) for e in events})
+    ev_embs = store.load_embeddings(ev_article_ids) if ev_article_ids else {}
+
+    for ev in events:
+        etype = str(ev["event_type"])
+        base_w = EVENT_WEIGHTS.get(etype, 0.0)
+        if base_w == 0.0:
+            continue
+        age_sec = max(0.0, now - float(ev["created_at"]))
+        decay = math.exp(-math.log(2) * age_sec / half_life_sec)
+        w = base_w * decay
+        aid = int(ev["article_id"])
+
+        emb = ev_embs.get(aid)
+        if emb is not None:
+            if pref_vec is None:
+                pref_vec = w * emb
+            elif len(pref_vec) == len(emb):
+                pref_vec = pref_vec + w * emb
+
+        art = store.get_article(aid)
+        if art:
+            url = str(art.get("url") or "")
+            author = str(art.get("author") or "").strip()
+            m = X_STATUS_RE.search(url)
+            if m:
+                handle = m.group(1).lower()
+                handle_affinity[handle] = handle_affinity.get(handle, 0.0) + w
+            elif author.startswith("@"):
+                for part in author.split(","):
+                    h = part.strip().lstrip("@").lower()
+                    if re.fullmatch(r"[a-z0-9_]{1,15}", h):
+                        handle_affinity[h] = handle_affinity.get(h, 0.0) + w
+
+    if pref_vec is not None:
+        nrm = float(np.linalg.norm(pref_vec))
+        pref_vec = pref_vec / nrm if nrm > 1e-6 else None
+
+    return pref_vec, handle_affinity
 
 EVENT_WEIGHTS = {
     "save": 3.0,
