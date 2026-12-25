@@ -139,6 +139,7 @@ final class IntelligenceTests: XCTestCase {
 
         let prefs = try JSONDecoder().decode(ReaderPreferences.self, from: Data("{}".utf8))
         XCTAssertTrue(prefs.hideYouTubeShorts)
+        XCTAssertEqual(prefs.themeMode, .dark)
     }
 
     func testPairingLinkParserAndClient() async throws {

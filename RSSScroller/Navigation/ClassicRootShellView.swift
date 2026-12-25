@@ -47,6 +47,7 @@ struct ClassicRootShellView: View {
             ArticlePagerView()
                 .environment(store)
                 .environment(\.classicPalette, palette)
+                .preferredColorScheme(palette.isDark ? .dark : .light)
         }
         .onChange(of: metrics.usesSplitReaderPane) { _, canSplit in
             if canSplit && forceFullScreenReader {
@@ -64,42 +65,50 @@ struct ClassicRootShellView: View {
             ServerSetupView()
                 .environment(store)
                 .environment(\.classicPalette, palette)
+                .preferredColorScheme(palette.isDark ? .dark : .light)
                 .interactiveDismissDisabled(store.accountConfig == nil && !store.isDemoMode)
         }
         .sheet(isPresented: $store.isShowingAddFeed) {
             AddFeedView()
                 .environment(store)
                 .environment(\.classicPalette, palette)
+                .preferredColorScheme(palette.isDark ? .dark : .light)
         }
         .sheet(isPresented: $store.isShowingOrganize) {
             OrganizeFeedsView()
                 .environment(store)
                 .environment(\.classicPalette, palette)
+                .preferredColorScheme(palette.isDark ? .dark : .light)
         }
         .sheet(isPresented: $store.isShowingSettings) {
             SettingsView()
                 .environment(store)
                 .environment(\.classicPalette, palette)
+                .preferredColorScheme(palette.isDark ? .dark : .light)
         }
         .platformFullScreenOrSheet(isPresented: $store.isShowingTriage) {
             TriageDeckView()
                 .environment(store)
                 .environment(\.classicPalette, palette)
+                .preferredColorScheme(palette.isDark ? .dark : .light)
         }
         .sheet(isPresented: $store.isShowingFollowing) {
             FollowedStoriesView()
                 .environment(store)
                 .environment(\.classicPalette, palette)
+                .preferredColorScheme(palette.isDark ? .dark : .light)
         }
         .sheet(isPresented: $store.isShowingAlerts) {
             WatchQueriesView()
                 .environment(store)
                 .environment(\.classicPalette, palette)
+                .preferredColorScheme(palette.isDark ? .dark : .light)
         }
         .sheet(item: $store.similarFeedsTarget) { feed in
             SimilarFeedsSheet(sourceFeed: feed)
                 .environment(store)
                 .environment(\.classicPalette, palette)
+                .preferredColorScheme(palette.isDark ? .dark : .light)
         }
         .sheet(item: Binding<RSSEntry?>(
             get: {
@@ -119,6 +128,7 @@ struct ClassicRootShellView: View {
             AskArticleSheet(entry: entry, initialQuestion: store.pendingAskQuestion)
                 .environment(store)
                 .environment(\.classicPalette, palette)
+                .preferredColorScheme(palette.isDark ? .dark : .light)
         }
         #if os(iOS)
         .background(keyboardShortcutsHost)

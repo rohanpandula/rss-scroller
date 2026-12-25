@@ -698,7 +698,7 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
         autoMarkReadOnScroll: Bool = false,
         pullUpToMarkAllRead: Bool = true,
         confirmMarkAllRead: Bool = false,
-        themeMode: ClassicThemeMode = .light,
+        themeMode: ClassicThemeMode = .dark,
         fontFamily: ReaderFontFamily = .sanFrancisco,
         fontSize: Double = 17.5,
         lineSpacing: LineSpacingMode = .comfortable,
@@ -749,7 +749,7 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
         autoMarkReadOnScroll = try c.decodeIfPresent(Bool.self, forKey: .autoMarkReadOnScroll) ?? false
         pullUpToMarkAllRead = try c.decodeIfPresent(Bool.self, forKey: .pullUpToMarkAllRead) ?? true
         confirmMarkAllRead = try c.decodeIfPresent(Bool.self, forKey: .confirmMarkAllRead) ?? false
-        themeMode = try c.decodeIfPresent(ClassicThemeMode.self, forKey: .themeMode) ?? .light
+        themeMode = try c.decodeIfPresent(ClassicThemeMode.self, forKey: .themeMode) ?? .dark
         fontFamily = try c.decodeIfPresent(ReaderFontFamily.self, forKey: .fontFamily) ?? .sanFrancisco
         fontSize = try c.decodeIfPresent(Double.self, forKey: .fontSize) ?? 17.5
         lineSpacing = try c.decodeIfPresent(LineSpacingMode.self, forKey: .lineSpacing) ?? .comfortable

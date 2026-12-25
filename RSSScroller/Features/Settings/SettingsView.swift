@@ -206,6 +206,7 @@ struct SettingsView: View {
                 PairDeviceSheet()
                     .environment(store)
                     .environment(\.classicPalette, palette)
+                    .preferredColorScheme(palette.isDark ? .dark : .light)
             }
         }
     }

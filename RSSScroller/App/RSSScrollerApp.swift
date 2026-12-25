@@ -4,7 +4,6 @@ import SwiftUI
 @main
 struct RSSScrollerApp: App {
     @State private var store = ScrollerStore()
-    @Environment(\.colorScheme) private var systemScheme
 
     var body: some Scene {
         #if os(macOS)
@@ -80,11 +79,10 @@ struct RSSScrollerApp: App {
         }
 
         Settings {
-            let palette = ClassicPalette.resolve(mode: store.preferences.themeMode, systemScheme: systemScheme)
-            SettingsView()
-                .environment(store)
-                .environment(\.classicPalette, palette)
-                .frame(minWidth: 520, minHeight: 540)
+            ThemedSceneHost(store: store) {
+                SettingsView()
+                    .frame(minWidth: 520, minHeight: 540)
+            }
         }
         #else
         WindowGroup {
@@ -94,19 +92,16 @@ struct RSSScrollerApp: App {
     }
 
     private var rootContent: some View {
-        let palette = ClassicPalette.resolve(mode: store.preferences.themeMode, systemScheme: systemScheme)
-        return DuoAdaptiveLayoutReader { _ in
-            ClassicRootShellView()
-        }
-        .environment(store)
-        .environment(\.classicPalette, palette)
-        .preferredColorScheme(preferredColorScheme)
-        .tint(palette.accent)
-        .task {
-            await store.bootstrap()
-        }
-        .onOpenURL { url in
-            store.handleDeepLink(url)
+        ThemedSceneHost(store: store) {
+            DuoAdaptiveLayoutReader { _ in
+                ClassicRootShellView()
+            }
+            .task {
+                await store.bootstrap()
+            }
+            .onOpenURL { url in
+                store.handleDeepLink(url)
+            }
         }
     }
 
@@ -121,6 +116,21 @@ struct RSSScrollerApp: App {
         } else if let first = list.first {
             store.openArticle(first, within: list)
         }
+    }
+}
+
+private struct ThemedSceneHost<Content: View>: View {
+    let store: ScrollerStore
+    @ViewBuilder let content: () -> Content
+    @Environment(\.colorScheme) private var systemScheme
+
+    var body: some View {
+        let palette = ClassicPalette.resolve(mode: store.preferences.themeMode, systemScheme: systemScheme)
+        content()
+            .environment(store)
+            .environment(\.classicPalette, palette)
+            .preferredColorScheme(preferredColorScheme)
+            .tint(palette.accent)
     }
 
     private var preferredColorScheme: ColorScheme? {

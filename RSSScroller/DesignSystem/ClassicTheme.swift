@@ -87,7 +87,7 @@ struct ClassicPalette: Sendable {
 }
 
 private struct ClassicPaletteKey: EnvironmentKey {
-    static let defaultValue: ClassicPalette = .light
+    static let defaultValue: ClassicPalette = .dark
 }
 
 extension EnvironmentValues {

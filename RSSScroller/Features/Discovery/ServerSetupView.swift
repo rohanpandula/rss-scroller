@@ -245,6 +245,7 @@ struct ServerSetupView: View {
                     redeemScannedCode(scanned)
                 }
                 .environment(\.classicPalette, palette)
+                .preferredColorScheme(palette.isDark ? .dark : .light)
             }
         }
     }
