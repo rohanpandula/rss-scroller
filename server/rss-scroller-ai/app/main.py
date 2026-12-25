@@ -19,6 +19,7 @@ from .ask import ask_article
 from .config import Settings
 from .dedupe import compute_clusters
 from .discovery import discover_feeds_by_topic, discover_similar_feeds
+from .discussions import fetch_discussion
 from .extractor import extract_full_text
 from .following import check_followed_stories, follow_story_from_article, list_followed_stories
 from .llm import LLMClient
@@ -47,7 +48,7 @@ async def lifespan(_: FastAPI):
         pass
 
 
-app = FastAPI(title="RSS Scroller Intelligence API", version="1.7.0", lifespan=lifespan)
+app = FastAPI(title="RSS Scroller Intelligence API", version="1.8.0", lifespan=lifespan)
 
 ALLOWED_OPEN_ACTIONS = {"ask", "article", "story", "watch", "subscribe", "pair"}
 ALLOWED_OPEN_PARAMS = {"entry_id", "q", "url", "story_id", "query_id", "code", "server"}
@@ -369,6 +370,11 @@ async def youtube_detail(video_id: str, title: str = "", channel_title: str = ""
     return await get_or_build_youtube_summary(
         store, llm, video_id, title=title, channel_title=channel_title, url=url, force=force
     )
+
+
+@app.get("/api/v1/discussions", dependencies=[Depends(require_token)])
+async def get_discussion(url: str = "", comments_url: str = "") -> dict[str, Any]:
+    return await fetch_discussion(url=url, comments_url=comments_url)
 
 
 @app.get("/api/v1/articles/{entry_id}/full-text", dependencies=[Depends(require_token)])

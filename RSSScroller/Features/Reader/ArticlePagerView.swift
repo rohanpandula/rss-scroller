@@ -48,6 +48,19 @@ struct ArticlePagerView: View {
                                 ) {
                                     askTarget = AskContext(entry: entry, passage: "")
                                 }
+                            } else if let discussion = DiscussionDetector.detect(entry: entry) {
+                                DiscussionReaderView(
+                                    entry: entry,
+                                    target: discussion,
+                                    onTapContent: {
+                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                            chromeVisible.toggle()
+                                        }
+                                    },
+                                    onAskPassage: { passage in
+                                        askTarget = AskContext(entry: entry, passage: passage)
+                                    }
+                                )
                             } else {
                                 ArticleDetailView(
                                     entry: entry,
@@ -78,6 +91,15 @@ struct ArticlePagerView: View {
                             ) {
                                 askTarget = AskContext(entry: entry, passage: "")
                             }
+                        } else if let discussion = DiscussionDetector.detect(entry: entry) {
+                            DiscussionReaderView(
+                                entry: entry,
+                                target: discussion,
+                                onTapContent: {},
+                                onAskPassage: { passage in
+                                    askTarget = AskContext(entry: entry, passage: passage)
+                                }
+                            )
                         } else {
                             ArticleDetailView(
                                 entry: entry,

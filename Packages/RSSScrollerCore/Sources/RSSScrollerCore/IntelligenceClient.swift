@@ -318,6 +318,84 @@ public struct IntelligenceClient: Sendable {
         _ = try await sendRaw(path: "/api/v1/x/refresh", method: "POST")
     }
 
+    // Discussions (Hacker News & Reddit)
+    public func fetchDiscussion(url: String, commentsURL: String) async throws -> DiscussionThread {
+        let items = [
+            URLQueryItem(name: "url", value: url),
+            URLQueryItem(name: "comments_url", value: commentsURL)
+        ]
+        return try await sendJSON(path: "/api/v1/discussions", method: "GET", queryItems: items)
+    }
+
+    public static func fetchHNDiscussionDirect(
+        itemID: String,
+        transport: any HTTPTransport = URLSessionHTTPTransport()
+    ) async throws -> DiscussionThread {
+        guard let url = URL(string: "https://hn.algolia.com/api/v1/items/\(itemID)") else {
+            throw MinifluxError.invalidURL(itemID)
+        }
+        var req = URLRequest(url: url)
+        req.httpMethod = "GET"
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, resp) = try await transport.send(req)
+        guard (200..<300).contains(resp.statusCode) else {
+            throw MinifluxError.httpStatus(resp.statusCode, "Failed to load HN comments")
+        }
+        guard let obj = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+            throw MinifluxError.decodingFailed("Invalid HN JSON")
+        }
+        let opAuthor = (obj["author"] as? String) ?? ""
+        let rawTitle = (obj["title"] as? String) ?? ""
+        let rawURL = (obj["url"] as? String) ?? ""
+        let points = (obj["points"] as? Int) ?? 0
+        let rawText = (obj["text"] as? String) ?? ""
+        let cleanArticleURL = rawURL.lowercased().contains("news.ycombinator.com/item") ? "" : rawURL
+
+        var flattened: [DiscussionComment] = []
+        func walk(_ nodes: [[String: Any]], depth: Int) {
+            guard depth <= 5, flattened.count < 120 else { return }
+            for node in nodes {
+                guard flattened.count < 120 else { return }
+                let author = (node["author"] as? String) ?? ""
+                let html = (node["text"] as? String) ?? ""
+                let children = (node["children"] as? [[String: Any]]) ?? []
+                let plain = HTMLContentParser.extractPlainTextSnippet(html: html, maxLength: 4000)
+                if !plain.isEmpty && !author.isEmpty {
+                    flattened.append(
+                        DiscussionComment(
+                            id: String(describing: node["id"] ?? UUID().uuidString),
+                            author: author,
+                            isOP: !opAuthor.isEmpty && author.lowercased() == opAuthor.lowercased(),
+                            text: plain,
+                            createdAt: (node["created_at"] as? String) ?? "",
+                            depth: depth,
+                            points: node["points"] as? Int,
+                            childCount: children.count
+                        )
+                    )
+                    walk(children, depth: depth + 1)
+                } else if !children.isEmpty {
+                    walk(children, depth: depth)
+                }
+            }
+        }
+        walk((obj["children"] as? [[String: Any]]) ?? [], depth: 0)
+
+        return DiscussionThread(
+            kind: .hackernews,
+            itemID: itemID,
+            title: rawTitle,
+            author: opAuthor,
+            points: points,
+            numComments: flattened.count,
+            articleURL: cleanArticleURL,
+            commentsURL: "https://news.ycombinator.com/item?id=\(itemID)",
+            selfText: HTMLContentParser.extractPlainTextSnippet(html: rawText, maxLength: 4000),
+            comments: flattened,
+            fallbackWeb: false
+        )
+    }
+
     // MARK: - HTTP Helpers
 
     private func sendJSON<T: Decodable>(

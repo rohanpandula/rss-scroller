@@ -353,3 +353,51 @@ def test_behavioral_signals_weight_scroll_paragraph_highlight_links_and_bounce()
 
         scores = {s["article_id"]: s for s in compute_triage_scores(store)}
         assert scores[1]["score"] > scores[2]["score"]
+
+
+def test_discussion_parsers_and_hn_tree_flattening():
+    from app.discussions import extract_hn_id, extract_reddit_url, flatten_hn_tree
+
+    assert extract_hn_id("https://example.com/a", "https://news.ycombinator.com/item?id=51049398") == "51049398"
+    assert extract_hn_id("https://news.ycombinator.com/item?id=42000001", "") == "42000001"
+    assert extract_hn_id("https://example.com/blog", "") is None
+
+    assert (
+        extract_reddit_url("https://old.reddit.com/r/swift/comments/abc123/cool_post/?utm_source=x", "")
+        == "https://www.reddit.com/r/swift/comments/abc123/cool_post"
+    )
+    assert extract_reddit_url("https://example.com/blog", "") is None
+
+    tree = [
+        {
+            "id": 1,
+            "author": "pg",
+            "text": "<p>Great point &amp; well argued.</p><p>Second line.</p>",
+            "created_at": "2026-12-25T10:00:00Z",
+            "points": 10,
+            "children": [
+                {
+                    "id": 2,
+                    "author": "alice",
+                    "text": "",
+                    "children": [
+                        {
+                            "id": 3,
+                            "author": "bob",
+                            "text": "<p>Nested reply</p>",
+                            "created_at": "2026-12-25T10:05:00Z",
+                            "children": [],
+                        }
+                    ],
+                }
+            ],
+        }
+    ]
+    flat = flatten_hn_tree(tree, op_author="pg")
+    assert len(flat) == 2
+    assert flat[0]["is_op"] is True
+    assert flat[0]["depth"] == 0
+    assert "Great point & well argued." in flat[0]["text"]
+    assert "Second line." in flat[0]["text"]
+    assert flat[1]["author"] == "bob"
+    assert flat[1]["depth"] == 1

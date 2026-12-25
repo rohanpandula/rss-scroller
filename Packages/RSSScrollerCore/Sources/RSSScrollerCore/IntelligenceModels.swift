@@ -901,3 +901,212 @@ public enum YouTubeTimestampParser {
         return String(format: "%d:%02d", m, s)
     }
 }
+
+// MARK: - Discussions (Hacker News & Reddit Comments-First)
+
+public enum DiscussionKind: String, Codable, Hashable, Sendable {
+    case hackernews
+    case reddit
+
+    public var label: String {
+        switch self {
+        case .hackernews: "Hacker News"
+        case .reddit: "Reddit"
+        }
+    }
+}
+
+public struct DiscussionTarget: Equatable, Hashable, Sendable {
+    public let kind: DiscussionKind
+    public let itemID: String
+    public let commentsURL: URL
+    public let articleURL: URL?
+
+    public init(kind: DiscussionKind, itemID: String, commentsURL: URL, articleURL: URL?) {
+        self.kind = kind
+        self.itemID = itemID
+        self.commentsURL = commentsURL
+        self.articleURL = articleURL
+    }
+}
+
+public struct DiscussionComment: Codable, Identifiable, Hashable, Sendable {
+    public let id: String
+    public let author: String
+    public let isOP: Bool
+    public let text: String
+    public let createdAt: String
+    public let depth: Int
+    public let points: Int?
+    public let childCount: Int
+
+    public init(
+        id: String,
+        author: String,
+        isOP: Bool = false,
+        text: String,
+        createdAt: String = "",
+        depth: Int = 0,
+        points: Int? = nil,
+        childCount: Int = 0
+    ) {
+        self.id = id
+        self.author = author
+        self.isOP = isOP
+        self.text = text
+        self.createdAt = createdAt
+        self.depth = depth
+        self.points = points
+        self.childCount = childCount
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case author
+        case isOP = "is_op"
+        case text
+        case createdAt = "created_at"
+        case depth
+        case points
+        case childCount = "child_count"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decodeIfPresent(String.self, forKey: .id) ?? UUID().uuidString
+        author = try c.decodeIfPresent(String.self, forKey: .author) ?? "unknown"
+        isOP = try c.decodeIfPresent(Bool.self, forKey: .isOP) ?? false
+        text = try c.decodeIfPresent(String.self, forKey: .text) ?? ""
+        createdAt = try c.decodeIfPresent(String.self, forKey: .createdAt) ?? ""
+        depth = try c.decodeIfPresent(Int.self, forKey: .depth) ?? 0
+        points = try c.decodeIfPresent(Int.self, forKey: .points)
+        childCount = try c.decodeIfPresent(Int.self, forKey: .childCount) ?? 0
+    }
+}
+
+public struct DiscussionThread: Codable, Hashable, Sendable {
+    public let kind: DiscussionKind
+    public let itemID: String
+    public let title: String
+    public let author: String
+    public let points: Int
+    public let numComments: Int
+    public let articleURL: String
+    public let commentsURL: String
+    public let selfText: String
+    public let comments: [DiscussionComment]
+    public let fallbackWeb: Bool
+
+    public init(
+        kind: DiscussionKind,
+        itemID: String,
+        title: String = "",
+        author: String = "",
+        points: Int = 0,
+        numComments: Int = 0,
+        articleURL: String = "",
+        commentsURL: String = "",
+        selfText: String = "",
+        comments: [DiscussionComment] = [],
+        fallbackWeb: Bool = false
+    ) {
+        self.kind = kind
+        self.itemID = itemID
+        self.title = title
+        self.author = author
+        self.points = points
+        self.numComments = numComments
+        self.articleURL = articleURL
+        self.commentsURL = commentsURL
+        self.selfText = selfText
+        self.comments = comments
+        self.fallbackWeb = fallbackWeb
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case kind
+        case itemID = "item_id"
+        case title
+        case author
+        case points
+        case numComments = "num_comments"
+        case articleURL = "article_url"
+        case commentsURL = "comments_url"
+        case selfText = "self_text"
+        case comments
+        case fallbackWeb = "fallback_web"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        kind = try c.decodeIfPresent(DiscussionKind.self, forKey: .kind) ?? .hackernews
+        itemID = try c.decodeIfPresent(String.self, forKey: .itemID) ?? ""
+        title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
+        author = try c.decodeIfPresent(String.self, forKey: .author) ?? ""
+        points = try c.decodeIfPresent(Int.self, forKey: .points) ?? 0
+        numComments = try c.decodeIfPresent(Int.self, forKey: .numComments) ?? 0
+        articleURL = try c.decodeIfPresent(String.self, forKey: .articleURL) ?? ""
+        commentsURL = try c.decodeIfPresent(String.self, forKey: .commentsURL) ?? ""
+        selfText = try c.decodeIfPresent(String.self, forKey: .selfText) ?? ""
+        comments = try c.decodeIfPresent([DiscussionComment].self, forKey: .comments) ?? []
+        fallbackWeb = try c.decodeIfPresent(Bool.self, forKey: .fallbackWeb) ?? false
+    }
+}
+
+public enum DiscussionDetector {
+    private static let hnRegex = try? NSRegularExpression(pattern: #"news\.ycombinator\.com/item\?id=(\d+)"#, options: [.caseInsensitive])
+    private static let redditRegex = try? NSRegularExpression(pattern: #"(https?://(?:(?:www|old|np|m)\.)?reddit\.com/r/[A-Za-z0-9_]+/comments/([A-Za-z0-9]+)(?:/[^?#\s"'<>]*)?)"#, options: [.caseInsensitive])
+    private static let redditLinkAnchorRegex = try? NSRegularExpression(pattern: #"<a\s+[^>]*href="([^"]+)"[^>]*>\s*\[link\]\s*</a>"#, options: [.caseInsensitive])
+
+    public static func detect(entry: RSSEntry) -> DiscussionTarget? {
+        // 1. Hacker News
+        for candidate in [entry.commentsURL, entry.url, entry.content] where !candidate.isEmpty {
+            if let regex = hnRegex,
+               let match = regex.firstMatch(in: candidate, range: NSRange(candidate.startIndex..., in: candidate)),
+               let idRange = Range(match.range(at: 1), in: candidate) {
+                let id = String(candidate[idRange])
+                guard let commentsURL = URL(string: "https://news.ycombinator.com/item?id=\(id)") else { return nil }
+                let lowerEntryURL = entry.url.lowercased()
+                let isSelf = lowerEntryURL.isEmpty || lowerEntryURL.contains("news.ycombinator.com/item")
+                let articleURL = isSelf ? nil : URL(string: entry.url)
+                return DiscussionTarget(kind: .hackernews, itemID: id, commentsURL: commentsURL, articleURL: articleURL)
+            }
+        }
+
+        // 2. Reddit
+        for candidate in [entry.commentsURL, entry.url, entry.content] where !candidate.isEmpty {
+            if let regex = redditRegex,
+               let match = regex.firstMatch(in: candidate, range: NSRange(candidate.startIndex..., in: candidate)),
+               let urlRange = Range(match.range(at: 1), in: candidate),
+               let idRange = Range(match.range(at: 2), in: candidate) {
+                var rawComments = String(candidate[urlRange])
+                while rawComments.hasSuffix("/") { rawComments.removeLast() }
+                rawComments = rawComments
+                    .replacingOccurrences(of: "://old.reddit.com", with: "://www.reddit.com", options: .caseInsensitive)
+                    .replacingOccurrences(of: "://np.reddit.com", with: "://www.reddit.com", options: .caseInsensitive)
+                    .replacingOccurrences(of: "://m.reddit.com", with: "://www.reddit.com", options: .caseInsensitive)
+                    .replacingOccurrences(of: "http://", with: "https://", options: .caseInsensitive)
+                guard let commentsURL = URL(string: rawComments) else { return nil }
+                let itemID = String(candidate[idRange])
+
+                var articleURL: URL? = nil
+                let lowerEntryURL = entry.url.lowercased()
+                if !lowerEntryURL.isEmpty && !lowerEntryURL.contains("reddit.com") && !lowerEntryURL.contains("redd.it") {
+                    articleURL = URL(string: entry.url)
+                } else if let anchorRegex = redditLinkAnchorRegex,
+                          let m = anchorRegex.firstMatch(in: entry.content, range: NSRange(entry.content.startIndex..., in: entry.content)),
+                          let hrefRange = Range(m.range(at: 1), in: entry.content) {
+                    let href = String(entry.content[hrefRange])
+                        .replacingOccurrences(of: "&amp;", with: "&")
+                    let lowerHref = href.lowercased()
+                    if lowerHref.hasPrefix("http") && !lowerHref.contains("reddit.com") {
+                        articleURL = URL(string: href)
+                    }
+                }
+                return DiscussionTarget(kind: .reddit, itemID: itemID, commentsURL: commentsURL, articleURL: articleURL)
+            }
+        }
+
+        return nil
+    }
+}

@@ -185,6 +185,84 @@ final class IntelligenceTests: XCTestCase {
         try await client.refreshXFeed()
     }
 
+    func testDiscussionDetectorAndClient() async throws {
+        let now = Date()
+        let hnLink = RSSEntry(
+            id: 1, feedId: 1, title: "How Perplexity made sessions faster",
+            url: "https://www.perplexity.ai/hub/blog/how-perplexity-made-sessions-faster",
+            content: #"<p>Comments URL: <a href="https://news.ycombinator.com/item?id=51049398">https://news.ycombinator.com/item?id=51049398</a></p>"#,
+            publishedAt: now
+        )
+        let hnTarget = DiscussionDetector.detect(entry: hnLink)
+        XCTAssertEqual(hnTarget?.kind, .hackernews)
+        XCTAssertEqual(hnTarget?.itemID, "51049398")
+        XCTAssertEqual(hnTarget?.commentsURL.absoluteString, "https://news.ycombinator.com/item?id=51049398")
+        XCTAssertEqual(hnTarget?.articleURL?.absoluteString, "https://www.perplexity.ai/hub/blog/how-perplexity-made-sessions-faster")
+
+        let hnSelf = RSSEntry(
+            id: 2, feedId: 1, title: "Tell HN: Bitbucket deleted my repos",
+            url: "https://news.ycombinator.com/item?id=51048950",
+            content: "<p>My repos vanished.</p>",
+            publishedAt: now
+        )
+        let hnSelfTarget = DiscussionDetector.detect(entry: hnSelf)
+        XCTAssertEqual(hnSelfTarget?.kind, .hackernews)
+        XCTAssertNil(hnSelfTarget?.articleURL)
+
+        let redditLink = RSSEntry(
+            id: 3, feedId: 2, title: "Cool Swift Post",
+            url: "https://www.reddit.com/r/swift/comments/abc123/cool_swift_post/",
+            content: #"<a href="https://example.com/swift-article">[link]</a> <a href="https://www.reddit.com/r/swift/comments/abc123/cool_swift_post/">[comments]</a>"#,
+            publishedAt: now
+        )
+        let redditTarget = DiscussionDetector.detect(entry: redditLink)
+        XCTAssertEqual(redditTarget?.kind, .reddit)
+        XCTAssertEqual(redditTarget?.itemID, "abc123")
+        XCTAssertEqual(redditTarget?.articleURL?.absoluteString, "https://example.com/swift-article")
+
+        let redditSelf = RSSEntry(
+            id: 4, feedId: 2, title: "Question for r/swift",
+            url: "https://old.reddit.com/r/swift/comments/xyz789/question/",
+            content: #"<a href="https://www.reddit.com/r/swift/comments/xyz789/question/">[link]</a>"#,
+            publishedAt: now
+        )
+        let redditSelfTarget = DiscussionDetector.detect(entry: redditSelf)
+        XCTAssertEqual(redditSelfTarget?.kind, .reddit)
+        XCTAssertNil(redditSelfTarget?.articleURL)
+
+        let plainBlog = RSSEntry(
+            id: 5, feedId: 3, title: "Normal Blog",
+            url: "https://daringfireball.net/linked/1",
+            content: "<p>Just a blog post.</p>",
+            publishedAt: now
+        )
+        XCTAssertNil(DiscussionDetector.detect(entry: plainBlog))
+
+        let transport = StubHTTPTransport { req in
+            XCTAssertEqual(req.url?.path, "/api/v1/discussions")
+            let json = """
+            {
+              "kind": "hackernews",
+              "item_id": "51049398",
+              "title": "Test",
+              "author": "pg",
+              "points": 120,
+              "num_comments": 1,
+              "article_url": "https://example.com/a",
+              "comments_url": "https://news.ycombinator.com/item?id=51049398",
+              "self_text": "",
+              "comments": [{"id":"c1","author":"pg","is_op":true,"text":"Hello","created_at":"2026-12-25T10:00:00Z","depth":0,"points":5,"child_count":0}],
+              "fallback_web": false
+            }
+            """
+            return (Data(json.utf8), 200)
+        }
+        let client = IntelligenceClient(baseURL: URL(string: "https://rss.example.com")!, token: "tok", transport: transport)
+        let thread = try await client.fetchDiscussion(url: hnLink.url, commentsURL: hnTarget!.commentsURL.absoluteString)
+        XCTAssertEqual(thread.kind, .hackernews)
+        XCTAssertEqual(thread.comments.first?.isOP, true)
+    }
+
     func testPairingLinkParserAndClient() async throws {
         let custom = PairingLinkParser.parse("rssscroller://pair?server=https%3A%2F%2Fexample.com&code=AbCdEfGh12345678")
         XCTAssertEqual(custom?.serverURL.absoluteString, "https://example.com")

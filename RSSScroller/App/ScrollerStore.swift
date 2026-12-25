@@ -93,6 +93,7 @@ final class ScrollerStore {
     private var isApplyingRemotePrefs = false
     private var lastKnownStoryUpdateIDs: Set<Int> = []
     private var lastKnownWatchHitIDs: Set<Int> = []
+    private var discussionCache: [String: DiscussionThread] = [:]
 
     init() {
         let loadedPrefs: ReaderPreferences
@@ -757,6 +758,35 @@ final class ScrollerStore {
             return fetched
         }
         return youtubeSummaries[vid]
+    }
+
+    // MARK: - Discussions (Hacker News & Reddit Comments-First)
+
+    func loadDiscussion(for target: DiscussionTarget, entry: RSSEntry) async -> DiscussionThread {
+        let key = "\(target.kind.rawValue)-\(target.itemID)"
+        if let cached = discussionCache[key], (!cached.comments.isEmpty || cached.fallbackWeb) {
+            return cached
+        }
+        if let ai = makeAIClient(),
+           let fetched = try? await ai.fetchDiscussion(url: entry.url, commentsURL: target.commentsURL.absoluteString) {
+            if fetched.kind == .reddit || !fetched.comments.isEmpty {
+                discussionCache[key] = fetched
+            }
+            return fetched
+        }
+        if target.kind == .hackernews,
+           let direct = try? await IntelligenceClient.fetchHNDiscussionDirect(itemID: target.itemID) {
+            discussionCache[key] = direct
+            return direct
+        }
+        return DiscussionThread(
+            kind: target.kind,
+            itemID: target.itemID,
+            title: entry.title,
+            articleURL: target.articleURL?.absoluteString ?? "",
+            commentsURL: target.commentsURL.absoluteString,
+            fallbackWeb: true
+        )
     }
 
     // MARK: - Feature 7: Watch Queries

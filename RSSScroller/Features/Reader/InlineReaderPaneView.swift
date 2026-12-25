@@ -54,6 +54,15 @@ struct InlineReaderPaneView: View {
                             ) {
                                 askContext = AskTarget(entry: entry, passage: "")
                             }
+                        } else if let discussion = DiscussionDetector.detect(entry: entry) {
+                            DiscussionReaderView(
+                                entry: entry,
+                                target: discussion,
+                                onTapContent: {},
+                                onAskPassage: { passage in
+                                    askContext = AskTarget(entry: entry, passage: passage)
+                                }
+                            )
                         } else {
                             ArticleDetailView(
                                 entry: entry,
