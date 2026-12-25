@@ -141,7 +141,15 @@ final class IntelligenceTests: XCTestCase {
         XCTAssertTrue(prefs.hideYouTubeShorts)
         XCTAssertEqual(prefs.themeMode, .dark)
         XCTAssertTrue(prefs.autoFetchFullTextWhenShort)
+        XCTAssertFalse(prefs.autoMarkReadOnPageFlip)
+        XCTAssertFalse(prefs.autoMarkReadOnScroll)
         XCTAssertEqual(SortOrder.topRanked.apiDirection, "desc")
+        XCTAssertEqual(FeedFeedbackEvent.scrollDepth.rawValue, "scroll_depth")
+        XCTAssertEqual(FeedFeedbackEvent.paragraphDwell.rawValue, "paragraph_dwell")
+        XCTAssertEqual(FeedFeedbackEvent.highlight.rawValue, "highlight")
+        XCTAssertEqual(FeedFeedbackEvent.linkClick.rawValue, "link_click")
+        XCTAssertEqual(FeedFeedbackEvent.ask.rawValue, "ask")
+        XCTAssertEqual(FeedFeedbackEvent.bounce.rawValue, "bounce")
     }
 
     func testYouTubeTimestampParserAndXFeedClient() async throws {

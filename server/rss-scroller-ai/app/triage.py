@@ -13,6 +13,37 @@ from .storage import IntelligenceStore
 X_STATUS_RE = re.compile(r"https?://(?:x|twitter)\.com/([A-Za-z0-9_]{1,15})/status/", re.I)
 
 
+EVENT_WEIGHTS = {
+    "triage_must_read": 3.5,
+    "save": 3.0,
+    "ask": 2.8,
+    "highlight": 2.6,
+    "finish": 2.2,
+    "link_click": 2.0,
+    "scroll_depth": 1.8,
+    "paragraph_dwell": 1.5,
+    "dwell": 1.2,
+    "open": 0.8,
+    "triage_skim": 0.3,
+    "bounce": -0.9,
+    "skip": -1.6,
+    "triage_skip": -3.0,
+}
+
+
+def effective_event_weight(event_type: str, value: float = 1.0) -> float:
+    base = EVENT_WEIGHTS.get(event_type, 0.0)
+    if base == 0.0:
+        return 0.0
+    if event_type == "scroll_depth":
+        return base * max(0.0, min(1.0, value))
+    if event_type == "paragraph_dwell":
+        return base * min(1.0, max(0.0, value) / 25.0)
+    if event_type == "dwell":
+        return base * min(1.0, max(0.0, value) / 60.0)
+    return base
+
+
 def compute_taste_profile(store: IntelligenceStore) -> tuple[np.ndarray | None, dict[str, float]]:
     """Compute 30-day half-life semantic preference vector and per-X-handle affinity."""
     events = store.get_feedback_events(limit=2500)
@@ -29,7 +60,9 @@ def compute_taste_profile(store: IntelligenceStore) -> tuple[np.ndarray | None, 
 
     for ev in events:
         etype = str(ev["event_type"])
-        base_w = EVENT_WEIGHTS.get(etype, 0.0)
+        raw_val = ev.get("value")
+        val = float(raw_val) if raw_val is not None else 1.0
+        base_w = effective_event_weight(etype, val)
         if base_w == 0.0:
             continue
         age_sec = max(0.0, now - float(ev["created_at"]))
@@ -63,17 +96,6 @@ def compute_taste_profile(store: IntelligenceStore) -> tuple[np.ndarray | None, 
         pref_vec = pref_vec / nrm if nrm > 1e-6 else None
 
     return pref_vec, handle_affinity
-
-EVENT_WEIGHTS = {
-    "save": 3.0,
-    "finish": 2.2,
-    "triage_must_read": 3.5,
-    "open": 1.0,
-    "dwell": 0.8,
-    "triage_skim": 0.3,
-    "skip": -1.6,
-    "triage_skip": -3.0,
-}
 
 
 def _age_hours(iso: str) -> float:
@@ -116,7 +138,9 @@ def compute_triage_scores(store: IntelligenceStore) -> list[dict[str, Any]]:
 
     for ev in events:
         etype = str(ev["event_type"])
-        base_w = EVENT_WEIGHTS.get(etype, 0.0)
+        raw_val = ev.get("value")
+        val = float(raw_val) if raw_val is not None else 1.0
+        base_w = effective_event_weight(etype, val)
         if base_w == 0.0:
             continue
         age_sec = max(0.0, now - float(ev["created_at"]))

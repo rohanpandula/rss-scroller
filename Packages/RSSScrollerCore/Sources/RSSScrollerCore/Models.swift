@@ -696,7 +696,7 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
         sortOrder: SortOrder = .latest,
         unreadOnly: Bool = true,
         startPage: StartPageOption = .today,
-        autoMarkReadOnPageFlip: Bool = true,
+        autoMarkReadOnPageFlip: Bool = false,
         autoMarkReadOnScroll: Bool = false,
         pullUpToMarkAllRead: Bool = true,
         confirmMarkAllRead: Bool = false,
@@ -747,7 +747,7 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
         sortOrder = try c.decodeIfPresent(SortOrder.self, forKey: .sortOrder) ?? .latest
         unreadOnly = try c.decodeIfPresent(Bool.self, forKey: .unreadOnly) ?? true
         startPage = try c.decodeIfPresent(StartPageOption.self, forKey: .startPage) ?? .today
-        autoMarkReadOnPageFlip = try c.decodeIfPresent(Bool.self, forKey: .autoMarkReadOnPageFlip) ?? true
+        autoMarkReadOnPageFlip = try c.decodeIfPresent(Bool.self, forKey: .autoMarkReadOnPageFlip) ?? false
         autoMarkReadOnScroll = try c.decodeIfPresent(Bool.self, forKey: .autoMarkReadOnScroll) ?? false
         pullUpToMarkAllRead = try c.decodeIfPresent(Bool.self, forKey: .pullUpToMarkAllRead) ?? true
         confirmMarkAllRead = try c.decodeIfPresent(Bool.self, forKey: .confirmMarkAllRead) ?? false

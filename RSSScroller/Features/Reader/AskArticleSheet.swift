@@ -275,6 +275,7 @@ struct AskArticleSheet: View {
                     highlightedPassage: initialPassage
                 )
                 turns.append(AskTurn(question: trimmed, response: resp))
+                store.recordBehavior(entryId: entry.id, eventType: .ask, value: 1.0)
             } catch {
                 errorMessage = error.localizedDescription
                 question = trimmed

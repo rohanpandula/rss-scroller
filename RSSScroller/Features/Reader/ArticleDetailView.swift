@@ -13,6 +13,12 @@ struct ArticleDetailView: View {
     @State private var didAttemptAutoFetch = false
     @State private var didLogFinish = false
     @State private var openedAt: Date = Date()
+    @State private var maxScrollDepth: Double = 0
+    @State private var visibleBlockEnteredAt: [Int: Date] = [:]
+    @State private var blockDwellSeconds: [Int: Double] = [:]
+    @State private var didClickLink = false
+    @State private var didHighlight = false
+    @State private var highlightedBlockIndices: Set<Int> = []
 
     private var currentEntry: RSSEntry {
         store.allCachedEntriesByID[entry.id] ?? entry
@@ -47,16 +53,48 @@ struct ArticleDetailView: View {
                         .foregroundStyle(palette.snippet)
                         .lineSpacing(store.preferences.lineSpacing.lineSpacingPoints)
                 } else {
-                    ForEach(blocks) { block in
-                        ArticleBlockView(block: block, onImageTap: { url in
-                            lightboxURL = url
-                        })
+                    ForEach(Array(blocks.enumerated()), id: \.element.id) { idx, block in
+                        let isHighlighted = highlightedBlockIndices.contains(idx)
+                        HStack(alignment: .top, spacing: 0) {
+                            if isHighlighted {
+                                RoundedRectangle(cornerRadius: 1.5)
+                                    .fill(palette.accent)
+                                    .frame(width: 3)
+                                    .padding(.trailing, 8)
+                            }
+                            ArticleBlockView(block: block, onImageTap: { url in
+                                lightboxURL = url
+                            })
+                        }
+                        .padding(.vertical, isHighlighted ? 4 : 0)
+                        .background(
+                            isHighlighted ? palette.accentSoft : Color.clear,
+                            in: RoundedRectangle(cornerRadius: 6)
+                        )
+                        .onAppear {
+                            visibleBlockEnteredAt[idx] = Date()
+                        }
+                        .onDisappear {
+                            if let entered = visibleBlockEnteredAt.removeValue(forKey: idx) {
+                                blockDwellSeconds[idx, default: 0] += Date().timeIntervalSince(entered)
+                            }
+                        }
                         .contextMenu {
-                            if let snippet = blockPlainText(block), !snippet.isEmpty, let onAskPassage {
+                            if let snippet = blockPlainText(block), !snippet.isEmpty {
                                 Button {
-                                    onAskPassage(snippet)
+                                    markBlockHighlighted(idx)
+                                    PairingClipboard.copy(snippet)
+                                    Haptics.subtleSelection()
                                 } label: {
-                                    Label("Ask About This Passage", systemImage: "text.magnifyingglass")
+                                    Label("Highlight & Copy Passage", systemImage: "highlighter")
+                                }
+                                if let onAskPassage {
+                                    Button {
+                                        markBlockHighlighted(idx)
+                                        onAskPassage(snippet)
+                                    } label: {
+                                        Label("Ask About This Passage", systemImage: "text.magnifyingglass")
+                                    }
                                 }
                             }
                         }
@@ -64,12 +102,6 @@ struct ArticleDetailView: View {
                 }
 
                 actionFooter
-                    .onAppear {
-                        if !didLogFinish {
-                            didLogFinish = true
-                            store.recordBehavior(entryId: entry.id, eventType: .finish)
-                        }
-                    }
             }
             .frame(maxWidth: 720, alignment: .leading)
             .padding(.horizontal, 20)
@@ -80,6 +112,28 @@ struct ArticleDetailView: View {
             .onTapGesture(perform: onTapContent)
         }
         .background(palette.background)
+        .onScrollGeometryChange(for: Double.self) { geo in
+            let maxOffset = max(1.0, geo.contentSize.height - geo.containerSize.height)
+            if geo.contentSize.height <= geo.containerSize.height + 24 {
+                return 1.0
+            }
+            let y = geo.contentOffset.y + geo.contentInsets.top
+            return min(1.0, max(0.0, y / maxOffset))
+        } action: { _, newDepth in
+            if newDepth > maxScrollDepth {
+                maxScrollDepth = newDepth
+            }
+        }
+        .environment(\.openURL, OpenURLAction { url in
+            didClickLink = true
+            store.recordBehavior(entryId: entry.id, eventType: .linkClick, value: 1.0)
+            #if os(iOS)
+            browserURL = url
+            #else
+            PlatformBrowser.open(url)
+            #endif
+            return .handled
+        })
         .sheet(item: Binding(
             get: { browserURL.map(IdentifiableURL.init(url:)) },
             set: { browserURL = $0?.url }
@@ -95,6 +149,13 @@ struct ArticleDetailView: View {
         }
         .task(id: entry.id) {
             openedAt = Date()
+            maxScrollDepth = 0
+            visibleBlockEnteredAt = [:]
+            blockDwellSeconds = [:]
+            didClickLink = false
+            didHighlight = false
+            didLogFinish = false
+            highlightedBlockIndices = []
             guard !didAttemptAutoFetch,
                   store.preferences.autoFetchFullTextWhenShort,
                   currentEntry.snippet.count < 280 else { return }
@@ -102,10 +163,40 @@ struct ArticleDetailView: View {
             _ = await store.fetchFullContent(for: entry.id)
         }
         .onDisappear {
-            let dwell = Date().timeIntervalSince(openedAt)
-            if dwell >= 15 {
-                store.recordBehavior(entryId: entry.id, eventType: .dwell, value: min(dwell, 300))
-            }
+            emitReadingTelemetry()
+        }
+    }
+
+    private func markBlockHighlighted(_ idx: Int) {
+        didHighlight = true
+        highlightedBlockIndices.insert(idx)
+        store.recordBehavior(entryId: entry.id, eventType: .highlight, value: 1.0)
+    }
+
+    private func emitReadingTelemetry() {
+        let now = Date()
+        let dwell = now.timeIntervalSince(openedAt)
+        for (idx, entered) in visibleBlockEnteredAt {
+            blockDwellSeconds[idx, default: 0] += now.timeIntervalSince(entered)
+        }
+        visibleBlockEnteredAt = [:]
+
+        let peakParagraphDwell = blockDwellSeconds.values.max() ?? 0
+        if dwell >= 15 {
+            store.recordBehavior(entryId: entry.id, eventType: .dwell, value: min(dwell, 300))
+        }
+        if maxScrollDepth >= 0.20 {
+            store.recordBehavior(entryId: entry.id, eventType: .scrollDepth, value: maxScrollDepth)
+        }
+        if maxScrollDepth >= 0.85 && dwell >= 5 && !didLogFinish {
+            didLogFinish = true
+            store.recordBehavior(entryId: entry.id, eventType: .finish, value: 1.0)
+        }
+        if peakParagraphDwell >= 4.0 {
+            store.recordBehavior(entryId: entry.id, eventType: .paragraphDwell, value: min(peakParagraphDwell, 90))
+        }
+        if dwell < 6.0 && maxScrollDepth < 0.25 && !didClickLink && !didHighlight {
+            store.recordBehavior(entryId: entry.id, eventType: .bounce, value: dwell)
         }
     }
 
@@ -230,6 +321,8 @@ struct ArticleDetailView: View {
 
             if let url = URL(string: currentEntry.url) {
                 Button {
+                    didClickLink = true
+                    store.recordBehavior(entryId: entry.id, eventType: .linkClick, value: 1.0)
                     browserURL = url
                 } label: {
                     HStack(spacing: 8) {
@@ -248,6 +341,8 @@ struct ArticleDetailView: View {
 
             if !currentEntry.commentsURL.isEmpty, let commentsURL = URL(string: currentEntry.commentsURL) {
                 Button {
+                    didClickLink = true
+                    store.recordBehavior(entryId: entry.id, eventType: .linkClick, value: 1.0)
                     browserURL = commentsURL
                 } label: {
                     Label("Open Comments", systemImage: "bubble.left.and.bubble.right")
@@ -296,6 +391,7 @@ struct ArticleBlockView: View {
                 .foregroundStyle(palette.titleUnread)
                 .padding(.top, 6)
                 .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
 
         case .paragraph(_, let runs):
             Text(attributed(from: runs, family: family, size: baseSize))
@@ -303,6 +399,7 @@ struct ArticleBlockView: View {
                 .foregroundStyle(palette.titleUnread.opacity(palette.isDark ? 0.92 : 0.95))
                 .tint(palette.accent)
                 .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
 
         case .blockquote(_, let text):
             HStack(alignment: .top, spacing: 12) {
@@ -314,6 +411,7 @@ struct ArticleBlockView: View {
                     .foregroundStyle(palette.snippet)
                     .lineSpacing(lineSpacing)
                     .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
             .padding(.vertical, 4)
 
@@ -328,6 +426,7 @@ struct ArticleBlockView: View {
                     .foregroundStyle(palette.titleUnread.opacity(0.93))
                     .tint(palette.accent)
                     .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
 
         case .codeBlock(_, let code):

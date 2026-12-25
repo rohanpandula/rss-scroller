@@ -96,6 +96,12 @@ public enum FeedFeedbackEvent: String, Codable, Sendable {
     case open
     case finish
     case dwell
+    case scrollDepth = "scroll_depth"
+    case paragraphDwell = "paragraph_dwell"
+    case highlight
+    case linkClick = "link_click"
+    case ask
+    case bounce
     case save
     case skip
     case triageMustRead = "triage_must_read"

@@ -312,3 +312,44 @@ def test_pairing_codes_single_use_and_expiry():
 
     dl_bad = build_deep_link_url("pair", {"server": "javascript:alert(1)", "code": "bad"})
     assert dl_bad == "rssscroller://pair"
+
+
+def test_behavioral_signals_weight_scroll_paragraph_highlight_links_and_bounce():
+    from app.triage import effective_event_weight
+
+    assert effective_event_weight("scroll_depth", 0.9) > effective_event_weight("scroll_depth", 0.25)
+    assert effective_event_weight("paragraph_dwell", 30.0) > effective_event_weight("paragraph_dwell", 5.0)
+    assert effective_event_weight("highlight", 1.0) > 2.0
+    assert effective_event_weight("link_click", 1.0) > 1.5
+    assert effective_event_weight("ask", 1.0) > 2.0
+    assert effective_event_weight("bounce", 2.0) < 0
+
+    with tempfile.TemporaryDirectory() as tmp:
+        store = IntelligenceStore(os.path.join(tmp, "behav.db"))
+        store.upsert_articles([
+            {
+                "id": 1, "feed_id": 10, "feed_title": "Deep Read Blog",
+                "title": "Long-form Systems Essay", "url": "https://deep.example/1",
+                "plain_text": "Systems " * 300, "published_at": "2026-12-25T10:00:00Z",
+                "status": "unread", "reading_time": 5,
+            },
+            {
+                "id": 2, "feed_id": 20, "feed_title": "Clickbait Feed",
+                "title": "Quick Bounce Headline", "url": "https://bounce.example/2",
+                "plain_text": "Short " * 300, "published_at": "2026-12-25T10:00:00Z",
+                "status": "unread", "reading_time": 5,
+            },
+        ])
+        store.save_embeddings([
+            (1, np.array([1.0, 0.0, 0.0], dtype=np.float32), "stub"),
+            (2, np.array([0.0, 1.0, 0.0], dtype=np.float32), "stub"),
+        ])
+        store.add_feedback(1, 10, "scroll_depth", 0.95)
+        store.add_feedback(1, 10, "paragraph_dwell", 22.0)
+        store.add_feedback(1, 10, "highlight", 1.0)
+        store.add_feedback(1, 10, "link_click", 1.0)
+        store.add_feedback(2, 20, "bounce", 2.0)
+        store.add_feedback(2, 20, "bounce", 1.5)
+
+        scores = {s["article_id"]: s for s in compute_triage_scores(store)}
+        assert scores[1]["score"] > scores[2]["score"]

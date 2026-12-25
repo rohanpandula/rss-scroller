@@ -47,7 +47,7 @@ async def lifespan(_: FastAPI):
         pass
 
 
-app = FastAPI(title="RSS Scroller Intelligence API", version="1.6.0", lifespan=lifespan)
+app = FastAPI(title="RSS Scroller Intelligence API", version="1.7.0", lifespan=lifespan)
 
 ALLOWED_OPEN_ACTIONS = {"ask", "article", "story", "watch", "subscribe", "pair"}
 ALLOWED_OPEN_PARAMS = {"entry_id", "q", "url", "story_id", "query_id", "code", "server"}

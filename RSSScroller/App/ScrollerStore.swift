@@ -617,8 +617,14 @@ final class ScrollerStore {
     ) {
         let feedId = allCachedEntriesByID[entryId]?.feedId ?? 0
         switch eventType {
-        case .save, .triageMustRead: localFeedBias[feedId, default: 0] += 5
+        case .save, .triageMustRead, .highlight, .ask: localFeedBias[feedId, default: 0] += 5
+        case .linkClick: localFeedBias[feedId, default: 0] += 3
         case .finish, .open: localFeedBias[feedId, default: 0] += 2
+        case .scrollDepth:
+            if value >= 0.5 { localFeedBias[feedId, default: 0] += 3 * value }
+        case .paragraphDwell:
+            if value >= 10 { localFeedBias[feedId, default: 0] += 2 }
+        case .bounce: localFeedBias[feedId, default: 0] -= 2
         case .skip, .triageSkip: localFeedBias[feedId, default: 0] -= 4
         default: break
         }
