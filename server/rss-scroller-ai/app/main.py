@@ -42,7 +42,7 @@ async def lifespan(_: FastAPI):
         pass
 
 
-app = FastAPI(title="RSS Scroller Intelligence API", version="1.2.0", lifespan=lifespan)
+app = FastAPI(title="RSS Scroller Intelligence API", version="1.3.0", lifespan=lifespan)
 
 ALLOWED_OPEN_ACTIONS = {"ask", "article", "story", "watch", "subscribe"}
 ALLOWED_OPEN_PARAMS = {"entry_id", "q", "url", "story_id", "query_id"}
@@ -119,6 +119,7 @@ async def health() -> dict[str, Any]:
         "smart_chat_chain": llm.configured_chat_chain(tier="smart"),
         "last_chat_backend": llm.last_chat_backend,
         "last_embed_backend": llm.last_embed_backend,
+        "exa_enabled": bool(settings.exa_api_key),
         "last_indexed_at": store.get_meta("last_indexed_at", ""),
         "articles_indexed": len(store.get_articles(limit=5000)),
     }
@@ -264,7 +265,7 @@ async def follow_story(payload: FollowStoryRequest) -> dict[str, Any]:
 
 @app.post("/api/v1/stories/check", dependencies=[Depends(require_token)])
 async def check_stories_now() -> dict[str, Any]:
-    new_updates = await check_followed_stories(store, llm)
+    new_updates = await check_followed_stories(store, llm, exa_api_key=settings.exa_api_key)
     return {"new_updates": new_updates, "stories": list_followed_stories(store)}
 
 
@@ -318,7 +319,12 @@ class SimilarFeedsRequest(BaseModel):
 @app.post("/api/v1/discover/similar", dependencies=[Depends(require_token)])
 async def discover_similar(payload: SimilarFeedsRequest) -> list[dict[str, Any]]:
     return await discover_similar_feeds(
-        store, llm, feed_id=payload.feed_id, feed_title=payload.feed_title, site_url=payload.site_url
+        store,
+        llm,
+        feed_id=payload.feed_id,
+        feed_title=payload.feed_title,
+        site_url=payload.site_url,
+        exa_api_key=settings.exa_api_key,
     )
 
 
@@ -328,7 +334,7 @@ class TopicDiscoverRequest(BaseModel):
 
 @app.post("/api/v1/discover/topic", dependencies=[Depends(require_token)])
 async def discover_topic(payload: TopicDiscoverRequest) -> list[dict[str, Any]]:
-    return await discover_feeds_by_topic(llm, payload.topic)
+    return await discover_feeds_by_topic(llm, payload.topic, exa_api_key=settings.exa_api_key)
 
 
 # Feature 6: YouTube as feeds
@@ -359,7 +365,7 @@ async def article_full_text(entry_id: int) -> dict[str, Any]:
     url = str(art.get("url") or "")
     text = str(art.get("plain_text") or "")
     if not bool(art.get("full_text_fetched")) and url.startswith(("http://", "https://")):
-        extracted = await extract_full_text(url)
+        extracted = await extract_full_text(url, exa_api_key=settings.exa_api_key)
         if extracted:
             store.update_article_full_text(entry_id, extracted)
             text = extracted if len(extracted) > len(text) else text
@@ -442,7 +448,7 @@ async def remove_watch_query(query_id: int) -> dict[str, str]:
 
 @app.post("/api/v1/watch-queries/evaluate", dependencies=[Depends(require_token)])
 async def evaluate_queries_now() -> dict[str, Any]:
-    new_hits = await evaluate_watch_queries(store, llm)
+    new_hits = await evaluate_watch_queries(store, llm, exa_api_key=settings.exa_api_key)
     return {"new_hits": new_hits, "hits": store.get_watch_hits()}
 
 

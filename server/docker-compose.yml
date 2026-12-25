@@ -98,6 +98,7 @@ services:
       VERCEL_AI_GATEWAY_KEY: ${VERCEL_AI_GATEWAY_KEY:-}
       VERCEL_CHAT_MODEL: ${VERCEL_CHAT_MODEL:-deepseek/deepseek-v4.1-flash}
       VERCEL_EMBED_MODEL: ${VERCEL_EMBED_MODEL:-openai/text-embedding-3-small}
+      EXA_API_KEY: ${EXA_API_KEY:-}
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health', timeout=3)"]
       interval: 30s

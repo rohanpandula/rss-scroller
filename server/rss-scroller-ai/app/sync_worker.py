@@ -116,7 +116,7 @@ async def run_sync_cycle(
 
             async def _enrich_one(art: dict[str, Any]) -> bool:
                 async with sem:
-                    text = await extract_full_text(str(art.get("url") or ""))
+                    text = await extract_full_text(str(art.get("url") or ""), exa_api_key=settings.exa_api_key)
                     return store.update_article_full_text(int(art["id"]), text)
 
             results = await asyncio.gather(*(_enrich_one(a) for a in candidates), return_exceptions=True)
@@ -165,8 +165,8 @@ async def run_sync_cycle(
             )
             yt_built += 1
 
-    new_story_updates = await check_followed_stories(store, llm) if run_slow_checks else []
-    new_watch_hits = await evaluate_watch_queries(store, llm) if run_slow_checks else []
+    new_story_updates = await check_followed_stories(store, llm, exa_api_key=settings.exa_api_key) if run_slow_checks else []
+    new_watch_hits = await evaluate_watch_queries(store, llm, exa_api_key=settings.exa_api_key) if run_slow_checks else []
 
     # Send Telegram alerts with deep-links (capped at 5 per cycle)
     telegram_sent = 0

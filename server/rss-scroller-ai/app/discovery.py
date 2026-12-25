@@ -8,6 +8,7 @@ import feedparser
 import httpx
 from bs4 import BeautifulSoup
 
+from .exa_client import exa_find_similar, exa_search
 from .llm import LLMClient
 from .storage import IntelligenceStore
 
@@ -91,6 +92,34 @@ async def _verify_recommendations(candidates: list[dict[str, Any]], max_results:
     return verified
 
 
+def _origin_url(raw_url: str) -> str:
+    p = urlparse(raw_url)
+    if p.scheme not in ("http", "https") or not p.netloc:
+        return ""
+    return f"{p.scheme}://{p.netloc}"
+
+
+def _exa_results_to_candidates(results: list[dict[str, Any]], reason: str) -> list[dict[str, Any]]:
+    seen: set[str] = set()
+    out: list[dict[str, Any]] = []
+    for r in results:
+        raw_url = str(r.get("url") or "")
+        origin = _origin_url(raw_url)
+        if not origin or origin in seen:
+            continue
+        seen.add(origin)
+        title = str(r.get("title") or "").strip() or urlparse(origin).netloc
+        out.append(
+            {
+                "title": title[:80],
+                "site_url": origin,
+                "feed_url": raw_url,
+                "reason": reason,
+            }
+        )
+    return out
+
+
 async def discover_similar_feeds(
     store: IntelligenceStore,
     llm: LLMClient,
@@ -98,6 +127,7 @@ async def discover_similar_feeds(
     feed_id: int | None = None,
     feed_title: str = "",
     site_url: str = "",
+    exa_api_key: str = "",
 ) -> list[dict[str, Any]]:
     sample_titles: list[str] = []
     if feed_id is not None:
@@ -105,6 +135,11 @@ async def discover_similar_feeds(
         sample_titles = [a["title"] for a in recent]
         if not feed_title and recent:
             feed_title = str(recent[0].get("feed_title") or "")
+
+    exa_candidates: list[dict[str, Any]] = []
+    if exa_api_key and site_url.startswith(("http://", "https://")):
+        sim_results = await exa_find_similar(exa_api_key, site_url, num_results=10)
+        exa_candidates = _exa_results_to_candidates(sim_results, f"Similar to {feed_title or urlparse(site_url).netloc}")
 
     samples = "\n".join(f"- {t}" for t in sample_titles) if sample_titles else "(no cached titles)"
     prompt = (
@@ -123,15 +158,24 @@ async def discover_similar_feeds(
             temperature=0.35,
             tier="smart",
         )
-        candidates = data.get("feeds") or data.get("items") or []
+        llm_candidates = data.get("feeds") or data.get("items") or []
     except Exception:
-        candidates = []
-    if not isinstance(candidates, list):
-        candidates = []
-    return await _verify_recommendations([c for c in candidates if isinstance(c, dict)])
+        llm_candidates = []
+    if not isinstance(llm_candidates, list):
+        llm_candidates = []
+    merged = exa_candidates + [c for c in llm_candidates if isinstance(c, dict)]
+    return await _verify_recommendations(merged)
 
 
-async def discover_feeds_by_topic(llm: LLMClient, topic: str) -> list[dict[str, Any]]:
+async def discover_feeds_by_topic(llm: LLMClient, topic: str, exa_api_key: str = "") -> list[dict[str, Any]]:
+    exa_candidates: list[dict[str, Any]] = []
+    if exa_api_key:
+        personal, blogs = await asyncio.gather(
+            exa_search(exa_api_key, topic, category="personal site", num_results=8, include_text=False),
+            exa_search(exa_api_key, f"{topic} blog newsletter", num_results=6, include_text=False),
+        )
+        exa_candidates = _exa_results_to_candidates(personal + blogs, f"Covers {topic} from an independent source")
+
     prompt = (
         f"Topic: {topic}\n\n"
         "Find 10 of the best RSS/Atom feeds covering this topic — mix authoritative specialist publications "
@@ -147,9 +191,10 @@ async def discover_feeds_by_topic(llm: LLMClient, topic: str) -> list[dict[str, 
             temperature=0.3,
             tier="smart",
         )
-        candidates = data.get("feeds") or data.get("items") or []
+        llm_candidates = data.get("feeds") or data.get("items") or []
     except Exception:
-        candidates = []
-    if not isinstance(candidates, list):
-        candidates = []
-    return await _verify_recommendations([c for c in candidates if isinstance(c, dict)])
+        llm_candidates = []
+    if not isinstance(llm_candidates, list):
+        llm_candidates = []
+    merged = exa_candidates + [c for c in llm_candidates if isinstance(c, dict)]
+    return await _verify_recommendations(merged)

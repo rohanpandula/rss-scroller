@@ -47,21 +47,34 @@ def extract_text_from_html(html: str, url: str = "") -> str:
     return _bs4_fallback(html)
 
 
-async def extract_full_text(url: str, timeout: float = 8.0) -> str:
+async def extract_full_text(url: str, timeout: float = 8.0, exa_api_key: str = "") -> str:
     if not url or not url.startswith(("http://", "https://")):
         return ""
     lower = url.lower()
     if any(skip in lower for skip in ("youtube.com/", "youtu.be/", ".pdf", ".mp3", ".mp4", ".zip")):
         return ""
+    extracted = ""
     try:
         async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
             resp = await client.get(url, headers=_HEADERS)
-            if resp.status_code >= 400:
-                return ""
-            ctype = resp.headers.get("content-type", "").lower()
-            if "html" not in ctype and "text/" not in ctype:
-                return ""
-            return extract_text_from_html(resp.text[:500_000], url=str(resp.url))
+            if resp.status_code < 400:
+                ctype = resp.headers.get("content-type", "").lower()
+                if "html" in ctype or "text/" in ctype:
+                    extracted = extract_text_from_html(resp.text[:500_000], url=str(resp.url))
     except Exception as exc:
         logger.debug("Full-text fetch failed for %s: %s", url, type(exc).__name__)
-        return ""
+
+    if len(extracted) >= 300 or not exa_api_key:
+        return extracted
+
+    # Tier 2: Exa /contents fallback when publisher blocks or returns JS shell
+    try:
+        from .exa_client import exa_get_contents
+
+        contents = await exa_get_contents(exa_api_key, [url])
+        exa_text = contents.get(url) or next(iter(contents.values()), "")
+        if len(exa_text) > len(extracted):
+            return exa_text[:18000]
+    except Exception as exc:
+        logger.debug("Exa contents fallback failed for %s: %s", url, type(exc).__name__)
+    return extracted

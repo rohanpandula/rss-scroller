@@ -7,6 +7,7 @@ import feedparser
 import httpx
 import numpy as np
 
+from .exa_client import exa_search
 from .llm import LLMClient
 from .storage import IntelligenceStore
 
@@ -104,7 +105,11 @@ async def _fetch_google_news_candidates(query: str, limit: int = 6) -> list[dict
         return []
 
 
-async def check_followed_stories(store: IntelligenceStore, llm: LLMClient) -> list[dict[str, Any]]:
+async def check_followed_stories(
+    store: IntelligenceStore,
+    llm: LLMClient,
+    exa_api_key: str = "",
+) -> list[dict[str, Any]]:
     stories = [s for s in store.get_followed_stories() if not s["muted"]]
     if not stories:
         return []
@@ -136,7 +141,20 @@ async def check_followed_stories(store: IntelligenceStore, llm: LLMClient) -> li
                 candidates.append(a)
 
         if story.get("track_web"):
-            web_q = f"{story['title']} {' '.join((story.get('entities') or [])[:2])}".strip()
+            web_q = f"{story['title']} {' '.join((story.get('entities') or [])[:4])}".strip()
+            if exa_api_key:
+                for r in await exa_search(exa_api_key, web_q, category="news", num_results=5, days_back=7, include_text=True):
+                    u = str(r.get("url") or "")
+                    if u and u not in existing_urls:
+                        candidates.append(
+                            {
+                                "id": None,
+                                "title": str(r.get("title") or u),
+                                "url": u,
+                                "feed_title": "Exa News",
+                                "plain_text": str(r.get("text") or ""),
+                            }
+                        )
             for cand in await _fetch_google_news_candidates(web_q, limit=5):
                 if cand["url"] not in existing_urls:
                     candidates.append(cand)

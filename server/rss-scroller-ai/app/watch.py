@@ -7,6 +7,7 @@ import feedparser
 import httpx
 import numpy as np
 
+from .exa_client import exa_search
 from .llm import LLMClient
 from .storage import IntelligenceStore
 
@@ -82,7 +83,11 @@ async def _fetch_web_news(query_text: str, limit: int = 6) -> list[dict[str, Any
         return []
 
 
-async def evaluate_watch_queries(store: IntelligenceStore, llm: LLMClient) -> list[dict[str, Any]]:
+async def evaluate_watch_queries(
+    store: IntelligenceStore,
+    llm: LLMClient,
+    exa_api_key: str = "",
+) -> list[dict[str, Any]]:
     queries = [q for q in store.get_watch_queries() if not q["muted"]]
     if not queries:
         return []
@@ -112,6 +117,22 @@ async def evaluate_watch_queries(store: IntelligenceStore, llm: LLMClient) -> li
         selected: list[tuple[float, dict[str, Any]]] = candidates[:6]
 
         if q.get("include_web"):
+            if exa_api_key:
+                for r in await exa_search(exa_api_key, q["query_text"], category="news", num_results=5, days_back=5, include_text=True):
+                    u = str(r.get("url") or "")
+                    if u and u not in existing_urls:
+                        selected.append(
+                            (
+                                eff_thresh + 0.08,
+                                {
+                                    "id": None,
+                                    "title": str(r.get("title") or u),
+                                    "url": u,
+                                    "feed_title": "Exa News",
+                                    "plain_text": str(r.get("text") or ""),
+                                },
+                            )
+                        )
             for web_item in await _fetch_web_news(q["query_text"], limit=5):
                 if web_item["url"] not in existing_urls:
                     selected.append((eff_thresh + 0.05, web_item))

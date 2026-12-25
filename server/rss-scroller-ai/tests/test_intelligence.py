@@ -10,6 +10,8 @@ from app.llm import LLMClient, hash_embed
 from app.storage import IntelligenceStore
 from app.triage import compute_triage_scores
 from app.youtube import extract_video_id, is_youtube_short_url, parse_json3_captions
+from app.discovery import _exa_results_to_candidates
+from app.exa_client import exa_find_similar, exa_get_contents, exa_search
 from app.main import build_deep_link_url
 from app.notify import build_deep_link_buttons
 
@@ -126,6 +128,23 @@ def test_youtube_shorts_and_deep_links_and_prefs():
         st = IntelligenceStore(os.path.join(tmp, "p.db"))
         st.save_preferences({"hideYouTubeShorts": True, "density": "compact"})
         assert st.get_preferences() == {"hideYouTubeShorts": True, "density": "compact"}
+
+
+def test_exa_disabled_and_candidate_conversion():
+    assert asyncio.run(exa_search("", "watchmaking")) == []
+    assert asyncio.run(exa_find_similar("", "https://daringfireball.net")) == []
+    assert asyncio.run(exa_get_contents("", ["https://daringfireball.net"])) == {}
+    cands = _exa_results_to_candidates(
+        [
+            {"url": "https://example.com/post-1", "title": "Post 1"},
+            {"url": "https://example.com/post-2", "title": "Post 2"},
+            {"url": "https://other.blog/hello", "title": "Other Blog"},
+        ],
+        "Similar",
+    )
+    assert len(cands) == 2
+    assert cands[0]["site_url"] == "https://example.com"
+    assert cands[1]["site_url"] == "https://other.blog"
 
 
 def test_chunked_youtube_transcript_retrieval():

@@ -34,6 +34,8 @@ class Settings:
     telegram_bot_token: str = ""
     telegram_chat_id: str = ""
     public_base_url: str = ""
+    # Optional Exa semantic web search / discovery / contents API
+    exa_api_key: str = ""
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -65,4 +67,5 @@ class Settings:
             telegram_bot_token=os.getenv("TELEGRAM_BOT_TOKEN", "").strip(),
             telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID", "").strip(),
             public_base_url=os.getenv("PUBLIC_BASE_URL", "").rstrip("/"),
+            exa_api_key=os.getenv("EXA_API_KEY", "").strip(),
         )
