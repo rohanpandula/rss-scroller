@@ -24,6 +24,8 @@ final class ScrollerStore {
     var currentDestination: StreamDestination
     var isDrawerOpen: Bool = false
     var isShowingServerSetup: Bool = false
+    var isPairingInProgress: Bool = false
+    var pairingError: String?
     var isShowingAddFeed: Bool = false
     var isShowingOrganize: Bool = false
     var isShowingSettings: Bool = false
@@ -238,6 +240,39 @@ final class ScrollerStore {
         persistAccount()
         KeychainService.saveAIToken(token.trimmingCharacters(in: .whitespacesAndNewlines))
         await refreshIntelligenceBundle()
+    }
+
+    func redeemPairingLink(_ raw: String, fallbackServerURL: String? = nil) async throws {
+        guard let parsed = PairingLinkParser.parse(raw, fallbackServerURL: fallbackServerURL ?? AppDefaults.rssServerURL) else {
+            throw MinifluxError.network("That doesn’t look like a valid RSS Scroller pairing QR code or link.")
+        }
+        isPairingInProgress = true
+        pairingError = nil
+        defer { isPairingInProgress = false }
+        do {
+            let creds = try await IntelligenceClient.redeemPairingCode(
+                serverURL: parsed.serverURL,
+                code: parsed.code
+            )
+            let cfg = ServerAccountConfig(
+                provider: creds.provider,
+                baseURLString: creds.serverURL,
+                authMethod: creds.authMethod,
+                username: "",
+                aiServerURLString: creds.aiURL
+            )
+            _ = try await connect(config: cfg, secret: creds.apiKey, aiToken: creds.aiToken)
+        } catch {
+            pairingError = error.localizedDescription
+            throw error
+        }
+    }
+
+    func createPairingCode(ttlSeconds: Int = 600) async throws -> PairingCodeResponse {
+        guard let ai = makeAIClient() else {
+            throw MinifluxError.network("Connect your Intelligence Server first.")
+        }
+        return try await ai.createPairingCode(ttlSeconds: ttlSeconds)
     }
 
     func enterDemoMode() {
@@ -1068,7 +1103,15 @@ final class ScrollerStore {
     }
 
     func handleDeepLink(_ url: URL) {
-        guard url.scheme?.lowercased() == "rssscroller" else { return }
+        let raw = url.absoluteString
+        let scheme = url.scheme?.lowercased() ?? ""
+        if (scheme == "http" || scheme == "https"),
+           url.path.lowercased().hasSuffix("/open/pair"),
+           PairingLinkParser.parse(raw) != nil {
+            handlePairingURL(raw)
+            return
+        }
+        guard scheme == "rssscroller" else { return }
         let action = (url.host ?? "").lowercased()
         let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
         let params = Dictionary(
@@ -1078,6 +1121,8 @@ final class ScrollerStore {
             }
         )
         switch action {
+        case "pair":
+            handlePairingURL(raw)
         case "ask":
             if let rawID = params["entry_id"], let id = Int(rawID) {
                 openAsk(for: id, question: params["q"])
@@ -1097,6 +1142,21 @@ final class ScrollerStore {
             }
         default:
             break
+        }
+    }
+
+    private func handlePairingURL(_ raw: String) {
+        Task {
+            do {
+                try await redeemPairingLink(raw)
+                Haptics.markAllSuccess()
+            } catch {
+                pairingError = error.localizedDescription
+                errorBanner = error.localizedDescription
+                if accountConfig == nil {
+                    isShowingServerSetup = true
+                }
+            }
         }
     }
 

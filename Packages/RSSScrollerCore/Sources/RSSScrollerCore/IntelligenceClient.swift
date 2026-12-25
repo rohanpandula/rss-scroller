@@ -276,6 +276,31 @@ public struct IntelligenceClient: Sendable {
         return trimmed.isEmpty ? nil : trimmed
     }
 
+    // QR Code Pairing
+    public func createPairingCode(ttlSeconds: Int = 600) async throws -> PairingCodeResponse {
+        struct Payload: Encodable { let ttl_seconds: Int }
+        return try await sendJSON(
+            path: "/api/v1/pair/create",
+            method: "POST",
+            body: Payload(ttl_seconds: ttlSeconds)
+        )
+    }
+
+    public static func redeemPairingCode(
+        serverURL: URL,
+        code: String,
+        transport: any HTTPTransport = URLSessionHTTPTransport()
+    ) async throws -> PairingCredentials {
+        struct Payload: Encodable { let code: String }
+        let client = IntelligenceClient(baseURL: serverURL, token: "", transport: transport)
+        return try await client.sendJSON(
+            path: "/api/v1/pair/redeem",
+            method: "POST",
+            body: Payload(code: code),
+            authenticated: false
+        )
+    }
+
     // MARK: - HTTP Helpers
 
     private func sendJSON<T: Decodable>(
@@ -295,9 +320,10 @@ public struct IntelligenceClient: Sendable {
     private func sendJSON<T: Decodable, B: Encodable>(
         path: String,
         method: String,
-        body: B
+        body: B,
+        authenticated: Bool = true
     ) async throws -> T {
-        let data = try await sendRaw(path: path, method: method, body: body)
+        let data = try await sendRaw(path: path, method: method, body: body, authenticated: authenticated)
         do {
             return try JSONDecoder().decode(T.self, from: data)
         } catch {
@@ -320,9 +346,10 @@ public struct IntelligenceClient: Sendable {
     private func sendRaw<B: Encodable>(
         path: String,
         method: String,
-        body: B
+        body: B,
+        authenticated: Bool = true
     ) async throws -> Data {
-        var req = try makeRequest(path: path, method: method)
+        var req = try makeRequest(path: path, method: method, authenticated: authenticated)
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.httpBody = try JSONEncoder().encode(body)
         let (data, resp) = try await transport.send(req)

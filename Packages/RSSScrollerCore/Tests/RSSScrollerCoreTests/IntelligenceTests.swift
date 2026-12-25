@@ -140,4 +140,71 @@ final class IntelligenceTests: XCTestCase {
         let prefs = try JSONDecoder().decode(ReaderPreferences.self, from: Data("{}".utf8))
         XCTAssertTrue(prefs.hideYouTubeShorts)
     }
+
+    func testPairingLinkParserAndClient() async throws {
+        let custom = PairingLinkParser.parse("rssscroller://pair?server=https%3A%2F%2Fexample.com&code=AbCdEfGh12345678")
+        XCTAssertEqual(custom?.serverURL.absoluteString, "https://example.com")
+        XCTAssertEqual(custom?.code, "AbCdEfGh12345678")
+
+        let webWithServer = PairingLinkParser.parse("https://proxy.example.com/open/pair?server=https%3A%2F%2Frss.example.com&code=AbCdEfGh12345678")
+        XCTAssertEqual(webWithServer?.serverURL.absoluteString, "https://rss.example.com")
+        XCTAssertEqual(webWithServer?.code, "AbCdEfGh12345678")
+
+        let webWithoutServer = PairingLinkParser.parse("https://rss.example.com:8443/open/pair?code=AbCdEfGh12345678")
+        XCTAssertEqual(webWithoutServer?.serverURL.absoluteString, "https://rss.example.com:8443")
+        XCTAssertEqual(webWithoutServer?.code, "AbCdEfGh12345678")
+
+        let bare = PairingLinkParser.parse("AbCdEfGh1234567890", fallbackServerURL: "https://rss.example.com")
+        XCTAssertEqual(bare?.serverURL.absoluteString, "https://rss.example.com")
+        XCTAssertEqual(bare?.code, "AbCdEfGh1234567890")
+
+        XCTAssertNil(PairingLinkParser.parse("rssscroller://pair?server=javascript:alert(1)&code=AbCdEfGh12345678"))
+        XCTAssertNil(PairingLinkParser.parse("rssscroller://pair?server=https://example.com&code=short"))
+        XCTAssertNil(PairingLinkParser.parse("https://example.com/not-pair?code=AbCdEfGh12345678"))
+
+        let createTransport = StubHTTPTransport { req in
+            XCTAssertEqual(req.url?.path, "/api/v1/pair/create")
+            XCTAssertEqual(req.value(forHTTPHeaderField: "Authorization"), "Bearer tok123")
+            let json = """
+            {
+              "code": "AbCdEfGh12345678",
+              "expires_at": "2026-12-25T20:00:00Z",
+              "ttl_seconds": 600,
+              "server_url": "https://rss.example.com",
+              "deep_link": "rssscroller://pair?server=https%3A%2F%2Frss.example.com&code=AbCdEfGh12345678",
+              "web_link": "https://rss.example.com/open/pair?server=https%3A%2F%2Frss.example.com&code=AbCdEfGh12345678"
+            }
+            """
+            return (Data(json.utf8), 200)
+        }
+        let client = IntelligenceClient(baseURL: URL(string: "https://rss.example.com")!, token: "tok123", transport: createTransport)
+        let created = try await client.createPairingCode(ttlSeconds: 600)
+        XCTAssertEqual(created.code, "AbCdEfGh12345678")
+        XCTAssertEqual(created.ttlSeconds, 600)
+
+        let redeemTransport = StubHTTPTransport { req in
+            XCTAssertEqual(req.url?.path, "/api/v1/pair/redeem")
+            XCTAssertNil(req.value(forHTTPHeaderField: "Authorization"))
+            let json = """
+            {
+              "provider": "miniflux",
+              "auth_method": "apiKey",
+              "server_url": "https://rss.example.com",
+              "api_key": "mf_secret",
+              "ai_url": "https://rss.example.com",
+              "ai_token": "ai_secret"
+            }
+            """
+            return (Data(json.utf8), 200)
+        }
+        let creds = try await IntelligenceClient.redeemPairingCode(
+            serverURL: URL(string: "https://rss.example.com")!,
+            code: "AbCdEfGh12345678",
+            transport: redeemTransport
+        )
+        XCTAssertEqual(creds.provider, .miniflux)
+        XCTAssertEqual(creds.authMethod, .apiKey)
+        XCTAssertEqual(creds.apiKey, "mf_secret")
+        XCTAssertEqual(creds.aiToken, "ai_secret")
+    }
 }

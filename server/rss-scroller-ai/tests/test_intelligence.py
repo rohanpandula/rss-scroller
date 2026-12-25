@@ -286,3 +286,29 @@ def test_triage_learns_from_feedback_and_overrides():
         assert scores[1]["score"] > scores[2]["score"]
         assert scores[1]["bucket"] == "must_read"
         assert scores[2]["bucket"] == "skip"
+
+
+def test_pairing_codes_single_use_and_expiry():
+    import hashlib
+    import time
+
+    with tempfile.TemporaryDirectory() as tmp:
+        st = IntelligenceStore(os.path.join(tmp, "pair.db"))
+        code_hash = hashlib.sha256(b"AbCdEfGh12345678").hexdigest()
+        expires_at = st.create_pairing_code(code_hash, ttl_seconds=600)
+        assert expires_at > time.time()
+        # Succeeds once
+        assert st.consume_pairing_code(code_hash) is True
+        # Replay rejected
+        assert st.consume_pairing_code(code_hash) is False
+
+        # Expired code rejected
+        expired_hash = hashlib.sha256(b"ExpiredCode123456").hexdigest()
+        st.create_pairing_code(expired_hash, ttl_seconds=-10)
+        assert st.consume_pairing_code(expired_hash) is False
+
+    dl = build_deep_link_url("pair", {"server": "https://example.com", "code": "AbCdEfGh12345678"})
+    assert dl == "rssscroller://pair?server=https%3A%2F%2Fexample.com&code=AbCdEfGh12345678"
+
+    dl_bad = build_deep_link_url("pair", {"server": "javascript:alert(1)", "code": "bad"})
+    assert dl_bad == "rssscroller://pair"

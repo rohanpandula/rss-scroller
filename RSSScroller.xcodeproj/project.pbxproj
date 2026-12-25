@@ -33,6 +33,7 @@
 		B3857038A0D386954588A4BB /* YouTubeReaderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4231F2A834A73CF21899B6C /* YouTubeReaderView.swift */; };
 		B91BE464A7C9E325C5ED6460 /* OrganizeFeedsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0E1945DB5D8D768EACFA965D /* OrganizeFeedsView.swift */; };
 		BA148BBE22ADE91873C45E53 /* WatchQueriesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F290B8442E5EE0C6FCB3F487 /* WatchQueriesView.swift */; };
+		BD2549E84A866AE051C06535 /* QRPairingViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = 713C6FEC417F8BC75F4CC29B /* QRPairingViews.swift */; };
 		BD68A954C66891C8C35B3B9F /* Haptics.swift in Sources */ = {isa = PBXBuildFile; fileRef = B169454E32A60C17805BC545 /* Haptics.swift */; };
 		C8BA715AEB74FAB6B7F97141 /* SwipeableArticleRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4EAF174D87B9AA959041BF21 /* SwipeableArticleRow.swift */; };
 		C98F21FAEF933E75C7505050 /* PagedStackFeedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D1A412FDDC9D3980483A8EC /* PagedStackFeedView.swift */; };
@@ -67,6 +68,7 @@
 		6373BAFFF7270F0CB81011C4 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		67511A617211EFED3415A6FA /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		6C5DD28D354A4303C20F1050 /* RSSScrollerCore */ = {isa = PBXFileReference; lastKnownFileType = folder; name = RSSScrollerCore; path = Packages/RSSScrollerCore; sourceTree = SOURCE_ROOT; };
+		713C6FEC417F8BC75F4CC29B /* QRPairingViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = QRPairingViews.swift; sourceTree = "<group>"; };
 		76F216AC6D6C4BCCF9A881DB /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		7C14185F80A99C08277BF849 /* TriageDeckView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TriageDeckView.swift; sourceTree = "<group>"; };
 		8418D79ACCD0760D2F455B6B /* RSSScrollerApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RSSScrollerApp.swift; sourceTree = "<group>"; };
@@ -102,6 +104,7 @@
 			isa = PBXGroup;
 			children = (
 				57F8D4CC7B79EA161C519D2A /* AddFeedView.swift */,
+				713C6FEC417F8BC75F4CC29B /* QRPairingViews.swift */,
 				997BA63175CEE8D913F14808 /* ServerSetupView.swift */,
 				BCF234BD22E78FF8D255EDD0 /* SimilarFeedsSheet.swift */,
 			);
@@ -374,6 +377,7 @@
 				B91BE464A7C9E325C5ED6460 /* OrganizeFeedsView.swift in Sources */,
 				C98F21FAEF933E75C7505050 /* PagedStackFeedView.swift in Sources */,
 				E7111669B5E5D746F7A25CF2 /* PlatformSupport.swift in Sources */,
+				BD2549E84A866AE051C06535 /* QRPairingViews.swift in Sources */,
 				9DF86EDF8FA40473958539FC /* RSSScrollerApp.swift in Sources */,
 				CBB9ACB4682DCB07BD6543BB /* SafariView.swift in Sources */,
 				4420959F3C10404416AAABF0 /* ScrollerStore.swift in Sources */,

@@ -178,6 +178,12 @@ class IntelligenceStore:
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS pairing_codes (
+                code_hash TEXT PRIMARY KEY,
+                expires_at REAL NOT NULL,
+                created_at TEXT NOT NULL
+            );
             """
         )
         # Non-destructive column migrations for existing databases
@@ -903,3 +909,27 @@ class IntelligenceStore:
         with self._lock:
             self._conn.execute("UPDATE watch_hits SET feedback=?, is_read=1 WHERE id=?", (feedback, hit_id))
             self._conn.commit()
+
+    def create_pairing_code(self, code_hash: str, ttl_seconds: int) -> float:
+        now = time.time()
+        expires_at = now + float(ttl_seconds)
+        created_at = _now_iso()
+        with self._lock:
+            self._conn.execute("DELETE FROM pairing_codes WHERE expires_at <= ?", (now,))
+            self._conn.execute(
+                "INSERT INTO pairing_codes(code_hash, expires_at, created_at) VALUES(?, ?, ?)",
+                (code_hash, expires_at, created_at),
+            )
+            self._conn.commit()
+        return expires_at
+
+    def consume_pairing_code(self, code_hash: str) -> bool:
+        now = time.time()
+        with self._lock:
+            self._conn.execute("DELETE FROM pairing_codes WHERE expires_at <= ?", (now,))
+            cur = self._conn.execute(
+                "DELETE FROM pairing_codes WHERE code_hash=? AND expires_at > ?",
+                (code_hash, now),
+            )
+            self._conn.commit()
+            return cur.rowcount == 1

@@ -40,6 +40,7 @@ targets:
         LSApplicationCategoryType: public.app-category.news
         LSRequiresIPhoneOS: true
         NSLocalNetworkUsageDescription: RSS Scroller connects to your self-hosted Miniflux and AI sidecar on your local network.
+        NSCameraUsageDescription: RSS Scroller uses the camera to scan a pairing QR code from your server or another device.
         CFBundleURLTypes:
           - CFBundleTypeRole: Viewer
             CFBundleURLName: com.rohanpandula.rssscroller

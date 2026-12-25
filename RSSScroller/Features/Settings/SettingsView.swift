@@ -6,6 +6,7 @@ struct SettingsView: View {
     @Environment(\.classicPalette) private var palette
     @Environment(\.duoLayout) private var metrics
     @Environment(\.dismiss) private var dismiss
+    @State private var isShowingPairDevice = false
 
     var body: some View {
         @Bindable var store = store
@@ -30,6 +31,13 @@ struct SettingsView: View {
                     Button("Server Connection…") {
                         dismiss()
                         store.isShowingServerSetup = true
+                    }
+                    if store.hasAIConnection {
+                        Button {
+                            isShowingPairDevice = true
+                        } label: {
+                            Label("Pair Another Device (QR Code)…", systemImage: "qrcode")
+                        }
                     }
                     Button("Disconnect & Clear Cache", role: .destructive) {
                         Task {
@@ -193,6 +201,11 @@ struct SettingsView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
+            }
+            .sheet(isPresented: $isShowingPairDevice) {
+                PairDeviceSheet()
+                    .environment(store)
+                    .environment(\.classicPalette, palette)
             }
         }
     }

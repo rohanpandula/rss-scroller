@@ -624,3 +624,163 @@ public struct AIHealthStatus: Codable, Sendable {
         case articlesIndexed = "articles_indexed"
     }
 }
+
+// MARK: - QR Code Pairing
+
+public struct PairingCodeResponse: Codable, Hashable, Sendable {
+    public let code: String
+    public let expiresAt: String
+    public let ttlSeconds: Int
+    public let serverURL: String
+    public let deepLink: String
+    public let webLink: String
+
+    public init(
+        code: String,
+        expiresAt: String,
+        ttlSeconds: Int,
+        serverURL: String,
+        deepLink: String,
+        webLink: String
+    ) {
+        self.code = code
+        self.expiresAt = expiresAt
+        self.ttlSeconds = ttlSeconds
+        self.serverURL = serverURL
+        self.deepLink = deepLink
+        self.webLink = webLink
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case code
+        case expiresAt = "expires_at"
+        case ttlSeconds = "ttl_seconds"
+        case serverURL = "server_url"
+        case deepLink = "deep_link"
+        case webLink = "web_link"
+    }
+}
+
+public struct PairingCredentials: Codable, Hashable, Sendable {
+    public let provider: BackendProvider
+    public let authMethod: AuthMethod
+    public let serverURL: String
+    public let apiKey: String
+    public let aiURL: String
+    public let aiToken: String
+
+    public init(
+        provider: BackendProvider,
+        authMethod: AuthMethod,
+        serverURL: String,
+        apiKey: String,
+        aiURL: String,
+        aiToken: String
+    ) {
+        self.provider = provider
+        self.authMethod = authMethod
+        self.serverURL = serverURL
+        self.apiKey = apiKey
+        self.aiURL = aiURL
+        self.aiToken = aiToken
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case provider
+        case authMethod = "auth_method"
+        case serverURL = "server_url"
+        case apiKey = "api_key"
+        case aiURL = "ai_url"
+        case aiToken = "ai_token"
+    }
+}
+
+public struct ParsedPairingLink: Equatable, Sendable {
+    public let serverURL: URL
+    public let code: String
+
+    public init(serverURL: URL, code: String) {
+        self.serverURL = serverURL
+        self.code = code
+    }
+}
+
+public enum PairingLinkParser {
+    private static let codeRegex = try? NSRegularExpression(pattern: #"^[A-Za-z0-9_-]{8,128}$"#)
+    private static let bareCodeRegex = try? NSRegularExpression(pattern: #"^[A-Za-z0-9_-]{16,128}$"#)
+
+    private static func isValidCode(_ raw: String, regex: NSRegularExpression?) -> Bool {
+        guard let regex else { return false }
+        let range = NSRange(raw.startIndex..., in: raw)
+        return regex.firstMatch(in: raw, range: range) != nil
+    }
+
+    private static func normalizedHTTPURL(_ raw: String?) -> URL? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = URL(string: trimmed),
+              let scheme = url.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              url.host != nil else {
+            return nil
+        }
+        return url
+    }
+
+    private static func originURL(from url: URL) -> URL? {
+        guard let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let scheme = comps.scheme?.lowercased(),
+              scheme == "http" || scheme == "https",
+              let host = comps.host else {
+            return nil
+        }
+        var out = URLComponents()
+        out.scheme = scheme
+        out.host = host
+        out.port = comps.port
+        return out.url
+    }
+
+    public static func parse(_ raw: String, fallbackServerURL: String? = nil) -> ParsedPairingLink? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+
+        if let comps = URLComponents(string: trimmed), let scheme = comps.scheme?.lowercased() {
+            let queryItems = comps.queryItems ?? []
+            let params = Dictionary(
+                uniqueKeysWithValues: queryItems.compactMap { item -> (String, String)? in
+                    guard let value = item.value else { return nil }
+                    return (item.name, value)
+                }
+            )
+
+            // Case A: rssscroller://pair?server=...&code=...
+            if scheme == "rssscroller", comps.host?.lowercased() == "pair" {
+                guard let code = params["code"], isValidCode(code, regex: codeRegex) else { return nil }
+                guard let server = normalizedHTTPURL(params["server"]) ?? normalizedHTTPURL(fallbackServerURL) else {
+                    return nil
+                }
+                return ParsedPairingLink(serverURL: server, code: code)
+            }
+
+            // Case B: http(s)://<host>/open/pair?code=... (optional server=...)
+            if (scheme == "http" || scheme == "https"),
+               comps.path.lowercased().hasSuffix("/open/pair"),
+               let fullURL = comps.url {
+                guard let code = params["code"], isValidCode(code, regex: codeRegex) else { return nil }
+                guard let server = normalizedHTTPURL(params["server"]) ?? originURL(from: fullURL) else {
+                    return nil
+                }
+                return ParsedPairingLink(serverURL: server, code: code)
+            }
+        }
+
+        // Case C: bare pairing code paired with fallback server URL
+        if isValidCode(trimmed, regex: bareCodeRegex),
+           let server = normalizedHTTPURL(fallbackServerURL) {
+            return ParsedPairingLink(serverURL: server, code: trimmed)
+        }
+
+        return nil
+    }
+}

@@ -15,6 +15,7 @@ struct ServerSetupView: View {
     @State private var aiToken: String = ""
     @State private var isTesting = false
     @State private var errorMessage: String?
+    @State private var isShowingQRScanner = false
 
     var body: some View {
         NavigationStack {
@@ -42,6 +43,69 @@ struct ServerSetupView: View {
                             .foregroundStyle(palette.snippet)
                     }
                     .padding(.top, 6)
+
+                    // Zero-typing QR code quick setup
+                    VStack(alignment: .leading, spacing: 10) {
+                        Button {
+                            isShowingQRScanner = true
+                        } label: {
+                            HStack(spacing: 8) {
+                                #if os(iOS)
+                                Image(systemName: "qrcode.viewfinder")
+                                    .font(.system(size: 18, weight: .semibold))
+                                Text("Scan Setup QR Code")
+                                    .font(.system(size: 16, weight: .bold))
+                                #else
+                                Image(systemName: "qrcode")
+                                    .font(.system(size: 18, weight: .semibold))
+                                Text("Scan or Paste Setup QR")
+                                    .font(.system(size: 16, weight: .bold))
+                                #endif
+                            }
+                            .foregroundStyle(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 14)
+                            .background(palette.accent, in: RoundedRectangle(cornerRadius: 12))
+                        }
+                        .disabled(store.isPairingInProgress || isTesting)
+
+                        #if os(iOS)
+                        Button {
+                            pasteAndRedeem()
+                        } label: {
+                            Label("Paste Pairing Link", systemImage: "doc.on.clipboard")
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(palette.accent)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 10)
+                                .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10))
+                        }
+                        .disabled(store.isPairingInProgress || isTesting)
+                        #endif
+
+                        if store.isPairingInProgress {
+                            HStack(spacing: 8) {
+                                ProgressView()
+                                Text("Pairing with server…")
+                                    .font(.footnote.weight(.medium))
+                                    .foregroundStyle(palette.snippet)
+                            }
+                        } else if let pairingError = store.pairingError {
+                            Text(pairingError)
+                                .font(.footnote.weight(.medium))
+                                .foregroundStyle(.red)
+                        }
+                    }
+
+                    HStack(spacing: 10) {
+                        Rectangle().fill(palette.metadata.opacity(0.25)).frame(height: 1)
+                        Text("OR ENTER MANUALLY")
+                            .font(.system(size: 10, weight: .bold))
+                            .tracking(0.8)
+                            .foregroundStyle(palette.metadata)
+                        Rectangle().fill(palette.metadata.opacity(0.25)).frame(height: 1)
+                    }
+                    .padding(.vertical, 2)
 
                     Picker("Account", selection: $provider) {
                         ForEach(BackendProvider.allCases) { p in
@@ -170,6 +234,40 @@ struct ServerSetupView: View {
                 if let savedAI = KeychainService.loadAIToken() {
                     aiToken = savedAI
                 }
+            }
+            .onChange(of: store.accountConfig != nil) { _, hasAccount in
+                if hasAccount && !store.isShowingServerSetup {
+                    dismiss()
+                }
+            }
+            .sheet(isPresented: $isShowingQRScanner) {
+                QRScannerSheet { scanned in
+                    redeemScannedCode(scanned)
+                }
+                .environment(\.classicPalette, palette)
+            }
+        }
+    }
+
+    private func pasteAndRedeem() {
+        guard let pasted = PairingClipboard.pasteString()?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !pasted.isEmpty else {
+            store.pairingError = "Clipboard doesn’t contain a pairing link or code."
+            return
+        }
+        redeemScannedCode(pasted)
+    }
+
+    private func redeemScannedCode(_ raw: String) {
+        errorMessage = nil
+        store.pairingError = nil
+        Task {
+            do {
+                try await store.redeemPairingLink(raw, fallbackServerURL: baseURLString)
+                Haptics.markAllSuccess()
+                dismiss()
+            } catch {
+                errorMessage = error.localizedDescription
             }
         }
     }

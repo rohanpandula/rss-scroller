@@ -1,8 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import html
 import json
+import re
+import secrets
+import time
 from contextlib import asynccontextmanager
 from typing import Any
 from urllib.parse import urlencode
@@ -43,10 +47,12 @@ async def lifespan(_: FastAPI):
         pass
 
 
-app = FastAPI(title="RSS Scroller Intelligence API", version="1.5.0", lifespan=lifespan)
+app = FastAPI(title="RSS Scroller Intelligence API", version="1.6.0", lifespan=lifespan)
 
-ALLOWED_OPEN_ACTIONS = {"ask", "article", "story", "watch", "subscribe"}
-ALLOWED_OPEN_PARAMS = {"entry_id", "q", "url", "story_id", "query_id"}
+ALLOWED_OPEN_ACTIONS = {"ask", "article", "story", "watch", "subscribe", "pair"}
+ALLOWED_OPEN_PARAMS = {"entry_id", "q", "url", "story_id", "query_id", "code", "server"}
+_PAIR_CODE_RE = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
+_pair_failures: dict[str, list[float]] = {}
 
 
 def build_deep_link_url(action: str, params: dict[str, str]) -> str:
@@ -63,6 +69,12 @@ def build_deep_link_url(action: str, params: dict[str, str]) -> str:
         elif k == "url":
             if v.startswith(("http://", "https://")):
                 clean[k] = v[:500]
+        elif k == "server":
+            if v.startswith(("http://", "https://")):
+                clean[k] = v[:240]
+        elif k == "code":
+            if _PAIR_CODE_RE.match(v):
+                clean[k] = v
         else:
             clean[k] = v[:240]
     qs = f"?{urlencode(clean)}" if clean else ""
@@ -484,8 +496,84 @@ async def evaluate_queries_now() -> dict[str, Any]:
     return {"new_hits": new_hits, "hits": store.get_watch_hits()}
 
 
+class PairCreateRequest(BaseModel):
+    ttl_seconds: int = Field(default=600, ge=60, le=3600)
+
+
+class PairRedeemRequest(BaseModel):
+    code: str = Field(min_length=8, max_length=128)
+
+
 class WatchHitFeedback(BaseModel):
     feedback: str = Field(pattern="^(good|not_a_match)$")
+
+
+@app.post("/api/v1/pair/create", dependencies=[Depends(require_token)])
+async def pair_create(payload: PairCreateRequest, request: Request) -> dict[str, Any]:
+    raw_code = secrets.token_urlsafe(24)
+    code_hash = hashlib.sha256(raw_code.encode("utf-8")).hexdigest()
+    expires_epoch = store.create_pairing_code(code_hash, payload.ttl_seconds)
+    server_url = (settings.public_base_url or str(request.base_url)).rstrip("/")
+    deep_link = build_deep_link_url("pair", {"server": server_url, "code": raw_code})
+    web_link = f"{server_url}/open/pair?{urlencode({'server': server_url, 'code': raw_code})}"
+    return {
+        "code": raw_code,
+        "expires_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(expires_epoch)),
+        "ttl_seconds": payload.ttl_seconds,
+        "server_url": server_url,
+        "deep_link": deep_link,
+        "web_link": web_link,
+    }
+
+
+@app.post("/api/v1/pair/redeem")
+async def pair_redeem(payload: PairRedeemRequest, request: Request) -> dict[str, Any]:
+    forwarded = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+    client_ip = forwarded or (request.client.host if request.client else "unknown")
+    now = time.time()
+    recent_failures = [t for t in _pair_failures.get(client_ip, []) if now - t < 60.0]
+    if len(recent_failures) >= 10:
+        _pair_failures[client_ip] = recent_failures
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many failed pairing attempts. Please wait a minute and try again.",
+        )
+
+    code = payload.code.strip()
+    if not _PAIR_CODE_RE.match(code):
+        recent_failures.append(now)
+        _pair_failures[client_ip] = recent_failures
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Pairing code is invalid, expired, or already used.",
+        )
+
+    code_hash = hashlib.sha256(code.encode("utf-8")).hexdigest()
+    if not store.consume_pairing_code(code_hash):
+        recent_failures.append(now)
+        _pair_failures[client_ip] = recent_failures
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Pairing code is invalid, expired, or already used.",
+        )
+
+    _pair_failures.pop(client_ip, None)
+
+    if not settings.miniflux_api_key or not settings.api_token:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Server pairing credentials are not configured.",
+        )
+
+    server_url = (settings.public_base_url or str(request.base_url)).rstrip("/")
+    return {
+        "provider": "miniflux",
+        "auth_method": "apiKey",
+        "server_url": server_url,
+        "api_key": settings.miniflux_api_key,
+        "ai_url": server_url,
+        "ai_token": settings.api_token,
+    }
 
 
 @app.post("/api/v1/watch-queries/hits/{hit_id}/feedback", dependencies=[Depends(require_token)])
