@@ -5,13 +5,20 @@ struct AskArticleSheet: View {
     let entry: RSSEntry
     var initialPassage: String = ""
     var initialQuestion: String? = nil
+    var onSeekVideo: ((Int) -> Void)? = nil
+
+    private struct AskTurn: Identifiable {
+        let id = UUID()
+        let question: String
+        let response: AskResponse
+    }
 
     @Environment(ScrollerStore.self) private var store
     @Environment(\.classicPalette) private var palette
     @Environment(\.dismiss) private var dismiss
 
     @State private var question: String = ""
-    @State private var response: AskResponse?
+    @State private var turns: [AskTurn] = []
     @State private var isAsking = false
     @State private var errorMessage: String?
     @State private var didAutoSubmit = false
@@ -119,8 +126,16 @@ struct AskArticleSheet: View {
                             .foregroundStyle(.red)
                     }
 
-                    if let response {
-                        responseView(response)
+                    if !turns.isEmpty {
+                        ForEach(turns) { turn in
+                            VStack(alignment: .leading, spacing: 10) {
+                                Divider().overlay(palette.hairline)
+                                Text(turn.question)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(palette.accent)
+                                responseView(turn.response)
+                            }
+                        }
                     }
                 }
                 .padding(18)
@@ -129,6 +144,14 @@ struct AskArticleSheet: View {
             .navigationTitle("Grounded Q&A")
             .inlineNavigationBarTitle()
             .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    if !turns.isEmpty {
+                        Button("Clear") {
+                            turns = []
+                            errorMessage = nil
+                        }
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
@@ -145,8 +168,6 @@ struct AskArticleSheet: View {
 
     private func responseView(_ resp: AskResponse) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Divider().overlay(palette.hairline)
-
             Text(resp.answer)
                 .font(.system(size: 15.5))
                 .lineSpacing(5)
@@ -160,14 +181,33 @@ struct AskArticleSheet: View {
                         .tracking(0.8)
                         .foregroundStyle(palette.metadata)
                     ForEach(Array(resp.articleCitations.enumerated()), id: \.offset) { _, cite in
-                        VStack(alignment: .leading, spacing: 2) {
+                        let tsSeconds = entry.isYouTubeVideo
+                            ? (YouTubeTimestampParser.parseFirstTimestampSeconds(in: cite.quote)
+                               ?? YouTubeTimestampParser.parseFirstTimestampSeconds(in: cite.context))
+                            : nil
+                        VStack(alignment: .leading, spacing: 5) {
                             Text("“\(cite.quote)”")
                                 .font(.footnote.italic())
                                 .foregroundStyle(palette.titleUnread.opacity(0.9))
-                            if !cite.context.isEmpty {
-                                Text(cite.context)
-                                    .font(.caption)
-                                    .foregroundStyle(palette.metadata)
+                            HStack(spacing: 8) {
+                                if !cite.context.isEmpty {
+                                    Text(cite.context)
+                                        .font(.caption)
+                                        .foregroundStyle(palette.metadata)
+                                }
+                                Spacer()
+                                if let sec = tsSeconds, let onSeekVideo {
+                                    Button {
+                                        onSeekVideo(sec)
+                                        dismiss()
+                                    } label: {
+                                        Label("Jump to \(YouTubeTimestampParser.formatSeconds(sec))", systemImage: "play.circle.fill")
+                                            .font(.caption.weight(.semibold))
+                                            .monospacedDigit()
+                                            .foregroundStyle(palette.accent)
+                                    }
+                                    .buttonStyle(.plain)
+                                }
                             }
                         }
                         .padding(10)
@@ -218,13 +258,26 @@ struct AskArticleSheet: View {
         guard !trimmed.isEmpty else { return }
         isAsking = true
         errorMessage = nil
-        response = nil
+        let contextualQuestion: String
+        if let last = turns.last {
+            let priorSummary = String(last.response.answer.prefix(240))
+            contextualQuestion = "Follow-up on previous Q&A (Q: \(last.question) | A: \(priorSummary)): \(trimmed)"
+        } else {
+            contextualQuestion = trimmed
+        }
+        question = ""
         Task {
             defer { isAsking = false }
             do {
-                response = try await store.askArticle(entry: entry, question: trimmed, highlightedPassage: initialPassage)
+                let resp = try await store.askArticle(
+                    entry: entry,
+                    question: contextualQuestion,
+                    highlightedPassage: initialPassage
+                )
+                turns.append(AskTurn(question: trimmed, response: resp))
             } catch {
                 errorMessage = error.localizedDescription
+                question = trimmed
             }
         }
     }

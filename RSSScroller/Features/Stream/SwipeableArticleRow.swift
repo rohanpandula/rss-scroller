@@ -59,6 +59,22 @@ struct SwipeableArticleRow<Content: View>: View {
             }
             Divider()
             Button {
+                store.deepDiveEntry = entry
+            } label: {
+                Label("Dig Deeper into \(entry.sourceTitle)", systemImage: "arrow.right.circle")
+            }
+            Button {
+                store.overrideTriage(entryId: entry.id, bucket: .mustRead)
+            } label: {
+                Label("More Like This", systemImage: "hand.thumbsup")
+            }
+            Button {
+                store.overrideTriage(entryId: entry.id, bucket: .skip)
+            } label: {
+                Label("Less Like This", systemImage: "hand.thumbsdown")
+            }
+            Divider()
+            Button {
                 onFetchFullText()
             } label: {
                 Label("Fetch Full Article", systemImage: "doc.text.magnifyingglass")

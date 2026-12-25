@@ -30,6 +30,10 @@ struct ArticleDetailView: View {
             VStack(alignment: .leading, spacing: 18) {
                 headerSection
 
+                if store.preferences.dedupeEnabled, let cluster = store.cluster(containing: currentEntry.id) {
+                    inlineClusterStrip(cluster)
+                }
+
                 if let hero = currentEntry.heroImageURL,
                    !blocks.contains(where: { if case .image(_, let u, _) = $0 { return u == hero }; return false }) {
                     CachedAsyncImage(url: hero, contentMode: .fit, cornerRadius: 10)
@@ -161,6 +165,59 @@ struct ArticleDetailView: View {
                 .fill(palette.hairline)
                 .frame(height: 0.75)
                 .padding(.top, 4)
+        }
+    }
+
+    @ViewBuilder
+    private func inlineClusterStrip(_ cluster: StoryCluster) -> some View {
+        let members = store.clusterMembers(for: cluster)
+        if members.count >= 2 {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "square.stack.3d.up.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                    Text("\(members.count) sources covering this story")
+                        .font(.system(size: 11.5, weight: .bold))
+                        .foregroundStyle(palette.titleUnread)
+                    Spacer()
+                }
+                if !cluster.divergenceNote.isEmpty {
+                    Text(cluster.divergenceNote)
+                        .font(.system(size: 11.5, weight: .medium))
+                        .foregroundStyle(Color(hex: 0xE5A032))
+                }
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(members) { member in
+                            let isCurrent = member.id == currentEntry.id
+                            Button {
+                                if !isCurrent {
+                                    store.openArticle(member, within: members)
+                                }
+                            } label: {
+                                HStack(spacing: 5) {
+                                    FeedFaviconView(feedId: member.feedId, fallbackTitle: member.sourceTitle, size: 13)
+                                    Text(member.sourceTitle)
+                                        .font(.system(size: 11.5, weight: isCurrent ? .bold : .medium))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(isCurrent ? .white : palette.titleUnread)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(isCurrent ? palette.accent : palette.elevatedBackground, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+            .padding(12)
+            .background(palette.cardBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(palette.hairline, lineWidth: 0.75)
+            }
         }
     }
 

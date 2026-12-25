@@ -217,7 +217,7 @@ public final class FeedlyCloudClient: FeedBackend, @unchecked Sendable {
         var query: [URLQueryItem] = [
             URLQueryItem(name: "streamId", value: streamId),
             URLQueryItem(name: "count", value: String(min(limit, 100))),
-            URLQueryItem(name: "ranked", value: sort == .latest ? "newest" : "oldest")
+            URLQueryItem(name: "ranked", value: sort == .oldest ? "oldest" : "newest")
         ]
         if status == .unread && !starredOnly && destination != .readLater {
             query.append(URLQueryItem(name: "unreadOnly", value: "true"))
@@ -470,7 +470,7 @@ public final class InoreaderClient: FeedBackend, @unchecked Sendable {
         var query = [
             URLQueryItem(name: "output", value: "json"),
             URLQueryItem(name: "n", value: String(min(limit, 100))),
-            URLQueryItem(name: "r", value: sort == .latest ? "d" : "o")
+            URLQueryItem(name: "r", value: sort == .oldest ? "o" : "d")
         ]
         if status == .unread && !starredOnly && destination != .readLater {
             query.append(URLQueryItem(name: "xt", value: "user/-/state/com.google/read"))

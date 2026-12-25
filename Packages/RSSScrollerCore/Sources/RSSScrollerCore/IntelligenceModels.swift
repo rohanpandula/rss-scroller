@@ -784,3 +784,114 @@ public enum PairingLinkParser {
         return nil
     }
 }
+
+// MARK: - For You on X Tuning
+
+public struct XFeedConfig: Codable, Hashable, Sendable {
+    public var listId: String
+    public var followUsername: String
+    public var handles: [String]
+    public var refreshMinutes: Int
+
+    public init(
+        listId: String = "",
+        followUsername: String = "",
+        handles: [String] = [],
+        refreshMinutes: Int = 60
+    ) {
+        self.listId = listId
+        self.followUsername = followUsername
+        self.handles = handles
+        self.refreshMinutes = refreshMinutes
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case listId = "list_id"
+        case followUsername = "follow_username"
+        case handles
+        case refreshMinutes = "refresh_minutes"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        listId = try c.decodeIfPresent(String.self, forKey: .listId) ?? ""
+        followUsername = try c.decodeIfPresent(String.self, forKey: .followUsername) ?? ""
+        handles = try c.decodeIfPresent([String].self, forKey: .handles) ?? []
+        refreshMinutes = try c.decodeIfPresent(Int.self, forKey: .refreshMinutes) ?? 60
+    }
+}
+
+public struct XLearnedState: Codable, Hashable, Sendable {
+    public let promotedHandles: [String]
+    public let mutedHandles: [String]
+    public let handleAffinity: [String: Double]
+    public let breakoutTopics: [String]
+    public let seedHandlesCount: Int
+
+    public init(
+        promotedHandles: [String] = [],
+        mutedHandles: [String] = [],
+        handleAffinity: [String: Double] = [:],
+        breakoutTopics: [String] = [],
+        seedHandlesCount: Int = 0
+    ) {
+        self.promotedHandles = promotedHandles
+        self.mutedHandles = mutedHandles
+        self.handleAffinity = handleAffinity
+        self.breakoutTopics = breakoutTopics
+        self.seedHandlesCount = seedHandlesCount
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case promotedHandles = "promoted_handles"
+        case mutedHandles = "muted_handles"
+        case handleAffinity = "handle_affinity"
+        case breakoutTopics = "breakout_topics"
+        case seedHandlesCount = "seed_handles_count"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        promotedHandles = try c.decodeIfPresent([String].self, forKey: .promotedHandles) ?? []
+        mutedHandles = try c.decodeIfPresent([String].self, forKey: .mutedHandles) ?? []
+        handleAffinity = try c.decodeIfPresent([String: Double].self, forKey: .handleAffinity) ?? [:]
+        breakoutTopics = try c.decodeIfPresent([String].self, forKey: .breakoutTopics) ?? []
+        seedHandlesCount = try c.decodeIfPresent(Int.self, forKey: .seedHandlesCount) ?? 0
+    }
+}
+
+// MARK: - YouTube Timestamp Parser
+
+public enum YouTubeTimestampParser {
+    private static let regex = try? NSRegularExpression(pattern: #"\b(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\b"#)
+
+    public static func parseFirstTimestampSeconds(in text: String) -> Int? {
+        guard let regex,
+              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) else {
+            return nil
+        }
+        let hours: Int
+        if let hRange = Range(match.range(at: 1), in: text), let h = Int(text[hRange]) {
+            hours = h
+        } else {
+            hours = 0
+        }
+        guard let mRange = Range(match.range(at: 2), in: text), let minutes = Int(text[mRange]),
+              let sRange = Range(match.range(at: 3), in: text), let seconds = Int(text[sRange]),
+              seconds < 60, (hours == 0 || minutes < 60) else {
+            return nil
+        }
+        return hours * 3600 + minutes * 60 + seconds
+    }
+
+    public static func formatSeconds(_ totalSeconds: Int) -> String {
+        let clamped = max(0, totalSeconds)
+        let h = clamped / 3600
+        let m = (clamped % 3600) / 60
+        let s = clamped % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, s)
+        }
+        return String(format: "%d:%02d", m, s)
+    }
+}

@@ -525,6 +525,7 @@ public enum ViewDensity: String, Codable, CaseIterable, Identifiable, Sendable {
 
 public enum SortOrder: String, Codable, CaseIterable, Identifiable, Sendable {
     case latest
+    case topRanked
     case oldest
 
     public var id: String { rawValue }
@@ -532,13 +533,14 @@ public enum SortOrder: String, Codable, CaseIterable, Identifiable, Sendable {
     public var label: String {
         switch self {
         case .latest: "Latest"
+        case .topRanked: "Top (AI Ranked)"
         case .oldest: "Oldest"
         }
     }
 
     public var apiDirection: String {
         switch self {
-        case .latest: "desc"
+        case .latest, .topRanked: "desc"
         case .oldest: "asc"
         }
     }
@@ -706,7 +708,7 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
         swipeLeftLong: SwipeActionType = .markPageRead,
         swipeRight: SwipeActionType = .toggleSaveForLater,
         safariReaderMode: Bool = false,
-        autoFetchFullTextWhenShort: Bool = false,
+        autoFetchFullTextWhenShort: Bool = true,
         dedupeEnabled: Bool = true,
         hideYouTubeShorts: Bool = true,
         perFeedViewOverrides: [Int: FeedViewMode] = [:],
@@ -757,7 +759,7 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
         swipeLeftLong = try c.decodeIfPresent(SwipeActionType.self, forKey: .swipeLeftLong) ?? .markPageRead
         swipeRight = try c.decodeIfPresent(SwipeActionType.self, forKey: .swipeRight) ?? .toggleSaveForLater
         safariReaderMode = try c.decodeIfPresent(Bool.self, forKey: .safariReaderMode) ?? false
-        autoFetchFullTextWhenShort = try c.decodeIfPresent(Bool.self, forKey: .autoFetchFullTextWhenShort) ?? false
+        autoFetchFullTextWhenShort = try c.decodeIfPresent(Bool.self, forKey: .autoFetchFullTextWhenShort) ?? true
         dedupeEnabled = try c.decodeIfPresent(Bool.self, forKey: .dedupeEnabled) ?? true
         hideYouTubeShorts = try c.decodeIfPresent(Bool.self, forKey: .hideYouTubeShorts) ?? true
         perFeedViewOverrides = try c.decodeIfPresent([Int: FeedViewMode].self, forKey: .perFeedViewOverrides) ?? [:]

@@ -32,6 +32,8 @@ final class ScrollerStore {
     var isShowingTriage: Bool = false
     var isShowingFollowing: Bool = false
     var isShowingAlerts: Bool = false
+    var isShowingXFeedTuning: Bool = false
+    var deepDiveEntry: RSSEntry?
     var similarFeedsTarget: RSSFeed?
     var pendingAskEntryID: Int?
     var pendingAskQuestion: String?
@@ -427,6 +429,10 @@ final class ScrollerStore {
 
         lastKnownStoryUpdateIDs = Set(bundle.followedStories.flatMap { $0.updates.map(\.id) })
         lastKnownWatchHitIDs = Set(bundle.watchHits.map(\.id))
+
+        if preferences.sortOrder == .topRanked && !entries.isEmpty {
+            entries = sortedEntries(entries)
+        }
     }
 
     private func recomputeLocalIntelligence() {
@@ -447,6 +453,61 @@ final class ScrollerStore {
 
     func cluster(forPrimaryID entryID: Int) -> StoryCluster? {
         clusters.first { $0.primaryArticleId == entryID && $0.memberIds.count >= 2 }
+    }
+
+    func cluster(containing entryID: Int) -> StoryCluster? {
+        clusters.first { $0.memberIds.count >= 2 && $0.memberIds.contains(entryID) }
+    }
+
+    // MARK: - For You on X Feed Helpers
+
+    func isXFeed(_ feedId: Int) -> Bool {
+        feeds.first(where: { $0.id == feedId })?.feedURL.lowercased().contains("/x/feed.xml") == true
+    }
+
+    func fetchXConfig() async throws -> XFeedConfig {
+        guard let ai = makeAIClient() else {
+            throw MinifluxError.network("Connect your Intelligence Server to tune your X feed.")
+        }
+        return try await ai.fetchXConfig()
+    }
+
+    func saveXConfig(_ config: XFeedConfig) async throws -> XFeedConfig {
+        guard let ai = makeAIClient() else {
+            throw MinifluxError.network("Connect your Intelligence Server to tune your X feed.")
+        }
+        return try await ai.saveXConfig(config)
+    }
+
+    func fetchXLearnedState() async throws -> XLearnedState {
+        guard let ai = makeAIClient() else {
+            throw MinifluxError.network("Connect your Intelligence Server to view learned X signals.")
+        }
+        return try await ai.fetchXLearnedState()
+    }
+
+    func refreshXFeedNow() async throws {
+        guard let ai = makeAIClient() else {
+            throw MinifluxError.network("Connect your Intelligence Server to refresh your X feed.")
+        }
+        try await ai.refreshXFeed()
+        await syncAll(triggerServerRefresh: true)
+    }
+
+    func sortedEntries(_ list: [RSSEntry]) -> [RSSEntry] {
+        switch preferences.sortOrder {
+        case .latest:
+            list.sorted { $0.publishedAt > $1.publishedAt }
+        case .oldest:
+            list.sorted { $0.publishedAt < $1.publishedAt }
+        case .topRanked:
+            list.sorted { lhs, rhs in
+                let s1 = triageScores[lhs.id]?.score ?? 50.0
+                let s2 = triageScores[rhs.id]?.score ?? 50.0
+                if s1 != s2 { return s1 > s2 }
+                return lhs.publishedAt > rhs.publishedAt
+            }
+        }
     }
 
     func clusterMembers(for cluster: StoryCluster) -> [RSSEntry] {
@@ -796,12 +857,12 @@ final class ScrollerStore {
                 publishedAfter: publishedAfter,
                 publishedBefore: nil
             )
-            entries = response.entries
+            entries = sortedEntries(response.entries)
             for entry in response.entries {
                 allCachedEntriesByID[entry.id] = entry
             }
             if resetSession {
-                sessionVisibleIDs = Set(response.entries.map(\.id))
+                sessionVisibleIDs = Set(entries.map(\.id))
             }
             isConnected = true
             await persistSnapshot()
@@ -850,11 +911,7 @@ final class ScrollerStore {
             return true
         }
 
-        entries = filtered.sorted { lhs, rhs in
-            preferences.sortOrder == .latest
-                ? lhs.publishedAt > rhs.publishedAt
-                : lhs.publishedAt < rhs.publishedAt
-        }
+        entries = sortedEntries(filtered)
         if resetSession {
             sessionVisibleIDs = Set(entries.map(\.id))
         }

@@ -7,6 +7,7 @@ struct SettingsView: View {
     @Environment(\.duoLayout) private var metrics
     @Environment(\.dismiss) private var dismiss
     @State private var isShowingPairDevice = false
+    @State private var isShowingXFeedTuning = false
 
     var body: some View {
         @Bindable var store = store
@@ -78,6 +79,13 @@ struct SettingsView: View {
                     .disabled(!store.hasAIConnection)
                     Button("Enable Story & Alert Notifications") {
                         Task { await NotificationService.requestAuthorizationIfNeeded() }
+                    }
+                    if store.hasAIConnection {
+                        Button {
+                            isShowingXFeedTuning = true
+                        } label: {
+                            Label("Tune For You on X…", systemImage: "slider.horizontal.3")
+                        }
                     }
                 }
 
@@ -204,6 +212,12 @@ struct SettingsView: View {
             }
             .sheet(isPresented: $isShowingPairDevice) {
                 PairDeviceSheet()
+                    .environment(store)
+                    .environment(\.classicPalette, palette)
+                    .preferredColorScheme(palette.isDark ? .dark : .light)
+            }
+            .sheet(isPresented: $isShowingXFeedTuning) {
+                XFeedTuningSheet()
                     .environment(store)
                     .environment(\.classicPalette, palette)
                     .preferredColorScheme(palette.isDark ? .dark : .light)

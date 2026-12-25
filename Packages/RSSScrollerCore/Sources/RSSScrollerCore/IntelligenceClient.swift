@@ -301,6 +301,23 @@ public struct IntelligenceClient: Sendable {
         )
     }
 
+    // For You on X Feed Tuning
+    public func fetchXConfig() async throws -> XFeedConfig {
+        try await sendJSON(path: "/api/v1/x/config", method: "GET")
+    }
+
+    public func saveXConfig(_ config: XFeedConfig) async throws -> XFeedConfig {
+        try await sendJSON(path: "/api/v1/x/config", method: "PUT", body: config)
+    }
+
+    public func fetchXLearnedState() async throws -> XLearnedState {
+        try await sendJSON(path: "/api/v1/x/learned", method: "GET")
+    }
+
+    public func refreshXFeed() async throws {
+        _ = try await sendRaw(path: "/api/v1/x/refresh", method: "POST")
+    }
+
     // MARK: - HTTP Helpers
 
     private func sendJSON<T: Decodable>(

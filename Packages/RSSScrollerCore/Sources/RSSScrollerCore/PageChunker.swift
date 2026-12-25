@@ -96,4 +96,80 @@ public enum PageChunker {
         let remainder = entries.filter { !highlightIDs.contains($0.id) }
         return (highlights, remainder)
     }
+
+    /// Magazine Front Cover split: 1 AI-ranked Lead Hero + 2x2 Top Stories grid + remainder pages.
+    public struct MagazineCoverSplit: Equatable, Sendable {
+        public let lead: RSSEntry?
+        public let topFour: [RSSEntry]
+        public let remainder: [RSSEntry]
+
+        public init(lead: RSSEntry?, topFour: [RSSEntry], remainder: [RSSEntry]) {
+            self.lead = lead
+            self.topFour = topFour
+            self.remainder = remainder
+        }
+
+        public var hasCover: Bool { lead != nil && topFour.count == 4 }
+
+        public var allCoverEntries: [RSSEntry] {
+            guard let lead else { return [] }
+            return [lead] + topFour
+        }
+    }
+
+    public static func buildMagazineCover(
+        entries: [RSSEntry],
+        triageScores: [Int: TriagePrediction]
+    ) -> MagazineCoverSplit {
+        guard entries.count >= 5 else {
+            return MagazineCoverSplit(lead: nil, topFour: [], remainder: entries)
+        }
+
+        let ranked = entries.sorted { lhs, rhs in
+            let s1 = coverScore(for: lhs, triageScores: triageScores)
+            let s2 = coverScore(for: rhs, triageScores: triageScores)
+            if s1 != s2 { return s1 > s2 }
+            return lhs.publishedAt > rhs.publishedAt
+        }
+
+        let lead = ranked[0]
+        let distinctFeeds = Set(ranked.map(\.feedId)).count
+        let maxPerFeed = distinctFeeds >= 5 ? 1 : 2
+
+        var feedCounts: [Int: Int] = [lead.feedId: 1]
+        var topFour: [RSSEntry] = []
+        var pickedIDs: Set<Int> = [lead.id]
+
+        // Pass 1: diversify sources
+        for candidate in ranked.dropFirst() {
+            if topFour.count == 4 { break }
+            let count = feedCounts[candidate.feedId, default: 0]
+            if count < maxPerFeed {
+                topFour.append(candidate)
+                pickedIDs.insert(candidate.id)
+                feedCounts[candidate.feedId] = count + 1
+            }
+        }
+
+        // Pass 2: fill any remaining slots by rank
+        if topFour.count < 4 {
+            for candidate in ranked.dropFirst() {
+                if topFour.count == 4 { break }
+                if !pickedIDs.contains(candidate.id) {
+                    topFour.append(candidate)
+                    pickedIDs.insert(candidate.id)
+                }
+            }
+        }
+
+        let remainder = entries.filter { !pickedIDs.contains($0.id) }
+        return MagazineCoverSplit(lead: lead, topFour: topFour, remainder: remainder)
+    }
+
+    private static func coverScore(for entry: RSSEntry, triageScores: [Int: TriagePrediction]) -> Double {
+        let base = triageScores[entry.id]?.score ?? 50.0
+        let unreadBoost = entry.isUnread ? 6.0 : 0.0
+        let mediaBoost = (entry.heroImageURL != nil || entry.isYouTubeVideo) ? 5.0 : 0.0
+        return base + unreadBoost + mediaBoost
+    }
 }

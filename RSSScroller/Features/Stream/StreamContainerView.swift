@@ -186,6 +186,7 @@ struct StreamContainerView: View {
                 ForEach(SortOrder.allCases) { order in
                     Button {
                         store.preferences.sortOrder = order
+                        store.entries = store.sortedEntries(store.entries)
                         Task { await store.loadStream(resetSession: true) }
                     } label: {
                         HStack {
@@ -216,6 +217,13 @@ struct StreamContainerView: View {
                             store.similarFeedsTarget = feed
                         } label: {
                             Label("Feeds Like This", systemImage: "safari.fill")
+                        }
+                    }
+                    if store.isXFeed(feedId) {
+                        Button {
+                            store.isShowingXFeedTuning = true
+                        } label: {
+                            Label("Tune For You on X…", systemImage: "slider.horizontal.3")
                         }
                     }
                     let isDirect = store.preferences.perFeedDirectBrowser.contains(feedId)

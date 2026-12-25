@@ -140,6 +140,41 @@ final class IntelligenceTests: XCTestCase {
         let prefs = try JSONDecoder().decode(ReaderPreferences.self, from: Data("{}".utf8))
         XCTAssertTrue(prefs.hideYouTubeShorts)
         XCTAssertEqual(prefs.themeMode, .dark)
+        XCTAssertTrue(prefs.autoFetchFullTextWhenShort)
+        XCTAssertEqual(SortOrder.topRanked.apiDirection, "desc")
+    }
+
+    func testYouTubeTimestampParserAndXFeedClient() async throws {
+        XCTAssertEqual(YouTubeTimestampParser.parseFirstTimestampSeconds(in: "Battery lasted 18h [12:05]"), 725)
+        XCTAssertEqual(YouTubeTimestampParser.parseFirstTimestampSeconds(in: "Wrap-up at 1:02:03 in the video"), 3723)
+        XCTAssertNil(YouTubeTimestampParser.parseFirstTimestampSeconds(in: "No timestamp here 99:99"))
+        XCTAssertEqual(YouTubeTimestampParser.formatSeconds(725), "12:05")
+        XCTAssertEqual(YouTubeTimestampParser.formatSeconds(3723), "1:02:03")
+
+        let transport = StubHTTPTransport { req in
+            switch (req.httpMethod, req.url?.path) {
+            case ("GET", "/api/v1/x/config"):
+                return (Data(#"{"list_id":"","follow_username":"","handles":["karpathy","simonw"],"refresh_minutes":60}"#.utf8), 200)
+            case ("PUT", "/api/v1/x/config"):
+                return (req.httpBody ?? Data("{}".utf8), 200)
+            case ("GET", "/api/v1/x/learned"):
+                return (Data(#"{"promoted_handles":["karpathy"],"muted_handles":["spammer"],"handle_affinity":{"karpathy":3.5},"breakout_topics":["AI Coding"],"seed_handles_count":2}"#.utf8), 200)
+            case ("POST", "/api/v1/x/refresh"):
+                return (Data(#"{"count":10}"#.utf8), 200)
+            default:
+                return (Data(), 404)
+            }
+        }
+        let client = IntelligenceClient(baseURL: URL(string: "https://rss.example.com")!, token: "tok", transport: transport)
+        var cfg = try await client.fetchXConfig()
+        XCTAssertEqual(cfg.handles, ["karpathy", "simonw"])
+        cfg.handles.append("swyx")
+        let saved = try await client.saveXConfig(cfg)
+        XCTAssertEqual(saved.handles.count, 3)
+        let learned = try await client.fetchXLearnedState()
+        XCTAssertEqual(learned.promotedHandles, ["karpathy"])
+        XCTAssertEqual(learned.mutedHandles, ["spammer"])
+        try await client.refreshXFeed()
     }
 
     func testPairingLinkParserAndClient() async throws {

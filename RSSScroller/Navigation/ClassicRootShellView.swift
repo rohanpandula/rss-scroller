@@ -104,6 +104,18 @@ struct ClassicRootShellView: View {
                 .environment(\.classicPalette, palette)
                 .preferredColorScheme(palette.isDark ? .dark : .light)
         }
+        .sheet(isPresented: $store.isShowingXFeedTuning) {
+            XFeedTuningSheet()
+                .environment(store)
+                .environment(\.classicPalette, palette)
+                .preferredColorScheme(palette.isDark ? .dark : .light)
+        }
+        .sheet(item: $store.deepDiveEntry) { entry in
+            SourceDeepDiveSheet(entry: entry)
+                .environment(store)
+                .environment(\.classicPalette, palette)
+                .preferredColorScheme(palette.isDark ? .dark : .light)
+        }
         .sheet(item: $store.similarFeedsTarget) { feed in
             SimilarFeedsSheet(sourceFeed: feed)
                 .environment(store)

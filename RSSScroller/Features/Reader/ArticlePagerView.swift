@@ -10,7 +10,9 @@ struct ArticlePagerView: View {
     @State private var chromeVisible: Bool = true
     @State private var showTypographyPopover: Bool = false
     @State private var askTarget: AskContext?
+    @State private var deepDiveTarget: RSSEntry?
     @State private var followNotice: String?
+    @State private var videoSeekSeconds: Int? = nil
 
     private struct AskContext: Identifiable {
         let id = UUID()
@@ -39,7 +41,11 @@ struct ArticlePagerView: View {
                     ForEach(entries) { entry in
                         Group {
                             if let vid = entry.youtubeVideoID {
-                                YouTubeReaderView(entry: entry, videoID: vid) {
+                                YouTubeReaderView(
+                                    entry: entry,
+                                    videoID: vid,
+                                    externalSeekSeconds: entry.id == selectedID ? $videoSeekSeconds : nil
+                                ) {
                                     askTarget = AskContext(entry: entry, passage: "")
                                 }
                             } else {
@@ -65,7 +71,11 @@ struct ArticlePagerView: View {
                 if let entry = currentEntry {
                     Group {
                         if let vid = entry.youtubeVideoID {
-                            YouTubeReaderView(entry: entry, videoID: vid) {
+                            YouTubeReaderView(
+                                entry: entry,
+                                videoID: vid,
+                                externalSeekSeconds: $videoSeekSeconds
+                            ) {
                                 askTarget = AskContext(entry: entry, passage: "")
                             }
                         } else {
@@ -106,16 +116,33 @@ struct ArticlePagerView: View {
         .onAppear {
             selectedID = store.activeReaderEntryID ?? entries.first?.id ?? 0
         }
+        .onChange(of: store.activeReaderEntryID) { _, newID in
+            if let newID, newID != selectedID {
+                selectedID = newID
+            }
+        }
         .onChange(of: selectedID) { _, newID in
+            videoSeekSeconds = nil
             if let entry = store.allCachedEntriesByID[newID] ?? entries.first(where: { $0.id == newID }),
                entry.isUnread {
                 store.setEntriesStatus([newID], status: .read, showUndo: false)
             }
         }
         .sheet(item: $askTarget) { ctx in
-            AskArticleSheet(entry: ctx.entry, initialPassage: ctx.passage)
+            AskArticleSheet(
+                entry: ctx.entry,
+                initialPassage: ctx.passage,
+                onSeekVideo: ctx.entry.isYouTubeVideo ? { sec in videoSeekSeconds = sec } : nil
+            )
+            .environment(store)
+            .environment(\.classicPalette, palette)
+            .preferredColorScheme(palette.isDark ? .dark : .light)
+        }
+        .sheet(item: $deepDiveTarget) { entry in
+            SourceDeepDiveSheet(entry: entry)
                 .environment(store)
                 .environment(\.classicPalette, palette)
+                .preferredColorScheme(palette.isDark ? .dark : .light)
         }
     }
 
@@ -243,6 +270,34 @@ struct ArticlePagerView: View {
                     .accessibilityLabel("Fetch full article text")
                 }
 
+                Menu {
+                    Button {
+                        store.overrideTriage(entryId: entry.id, bucket: .mustRead)
+                        showNotice("Boosted similar stories")
+                    } label: {
+                        Label("More Like This", systemImage: "hand.thumbsup")
+                    }
+                    Button {
+                        store.overrideTriage(entryId: entry.id, bucket: .skip)
+                        showNotice("Showing fewer like this")
+                    } label: {
+                        Label("Less Like This", systemImage: "hand.thumbsdown")
+                    }
+                    Divider()
+                    Button {
+                        deepDiveTarget = entry
+                    } label: {
+                        Label("Dig Deeper into \(entry.sourceTitle)", systemImage: "arrow.right.circle")
+                    }
+                } label: {
+                    Image(systemName: "hand.thumbsup")
+                        .font(.system(size: 16.5))
+                        .foregroundStyle(palette.snippet)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .accessibilityLabel("Tune recommendations and source")
+
                 if let url = URL(string: entry.url) {
                     ShareLink(item: url, subject: Text(entry.title)) {
                         Image(systemName: "square.and.arrow.up")
@@ -303,5 +358,13 @@ struct ArticlePagerView: View {
         }
         .padding(16)
         .frame(width: 290)
+    }
+
+    private func showNotice(_ text: String) {
+        Task {
+            withAnimation { followNotice = text }
+            try? await Task.sleep(for: .seconds(2.2))
+            withAnimation { followNotice = nil }
+        }
     }
 }

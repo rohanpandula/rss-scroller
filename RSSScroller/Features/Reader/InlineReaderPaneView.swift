@@ -14,6 +14,7 @@ struct InlineReaderPaneView: View {
     @State private var showTypographyPopover = false
     @State private var askContext: AskTarget?
     @State private var followNotice: String?
+    @State private var videoSeekSeconds: Int? = nil
 
     private struct AskTarget: Identifiable {
         let id = UUID()
@@ -46,7 +47,11 @@ struct InlineReaderPaneView: View {
                 ZStack(alignment: .bottom) {
                     Group {
                         if let vid = entry.youtubeVideoID {
-                            YouTubeReaderView(entry: entry, videoID: vid) {
+                            YouTubeReaderView(
+                                entry: entry,
+                                videoID: vid,
+                                externalSeekSeconds: $videoSeekSeconds
+                            ) {
                                 askContext = AskTarget(entry: entry, passage: "")
                             }
                         } else {
@@ -84,9 +89,17 @@ struct InlineReaderPaneView: View {
             }
         }
         .sheet(item: $askContext) { target in
-            AskArticleSheet(entry: target.entry, initialPassage: target.passage)
-                .environment(store)
-                .environment(\.classicPalette, palette)
+            AskArticleSheet(
+                entry: target.entry,
+                initialPassage: target.passage,
+                onSeekVideo: target.entry.isYouTubeVideo ? { sec in videoSeekSeconds = sec } : nil
+            )
+            .environment(store)
+            .environment(\.classicPalette, palette)
+            .preferredColorScheme(palette.isDark ? .dark : .light)
+        }
+        .onChange(of: store.activeReaderEntryID) { _, _ in
+            videoSeekSeconds = nil
         }
     }
 
@@ -203,6 +216,41 @@ struct InlineReaderPaneView: View {
                         Task { _ = await store.fetchFullContent(for: entry.id) }
                     }
                 }
+                Menu {
+                    Button {
+                        store.overrideTriage(entryId: entry.id, bucket: .mustRead)
+                        Task {
+                            withAnimation { followNotice = "Boosted similar stories" }
+                            try? await Task.sleep(for: .seconds(2.2))
+                            withAnimation { followNotice = nil }
+                        }
+                    } label: {
+                        Label("More Like This", systemImage: "hand.thumbsup")
+                    }
+                    Button {
+                        store.overrideTriage(entryId: entry.id, bucket: .skip)
+                        Task {
+                            withAnimation { followNotice = "Showing fewer like this" }
+                            try? await Task.sleep(for: .seconds(2.2))
+                            withAnimation { followNotice = nil }
+                        }
+                    } label: {
+                        Label("Less Like This", systemImage: "hand.thumbsdown")
+                    }
+                    Divider()
+                    Button {
+                        store.deepDiveEntry = entry
+                    } label: {
+                        Label("Dig Deeper into \(entry.sourceTitle)", systemImage: "arrow.right.circle")
+                    }
+                } label: {
+                    Image(systemName: "hand.thumbsup")
+                        .font(.system(size: 15.5, weight: .medium))
+                        .foregroundStyle(palette.snippet)
+                        .frame(width: 44, height: 44)
+                        .contentShape(Circle())
+                }
+                .accessibilityLabel("Tune recommendations and source")
                 if let url = URL(string: entry.url) {
                     ShareLink(item: url, subject: Text(entry.title)) {
                         Image(systemName: "square.and.arrow.up")

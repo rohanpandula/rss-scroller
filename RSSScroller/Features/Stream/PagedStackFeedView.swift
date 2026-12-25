@@ -27,22 +27,29 @@ struct PagedStackFeedView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let heroSplit = isTodayView && viewMode != .fullArticles && entries.count > 4
+            let magazineCover = (viewMode == .magazine && entries.count >= 5)
+                ? PageChunker.buildMagazineCover(entries: entries, triageScores: store.triageScores)
+                : PageChunker.MagazineCoverSplit(lead: nil, topFour: [], remainder: entries)
+            let hasMagazineCover = magazineCover.hasCover
+
+            let heroSplit = (!hasMagazineCover && isTodayView && viewMode != .fullArticles && entries.count > 4)
                 ? PageChunker.splitTodayHighlights(entries: entries, maxHighlights: 3)
-                : (highlights: [RSSEntry](), remainder: entries)
+                : (highlights: [RSSEntry](), remainder: magazineCover.remainder)
 
             let perPage = PageChunker.itemsPerPage(
-                viewportHeight: max(280, geo.size.height - (heroSplit.highlights.isEmpty ? 0 : 210)),
+                viewportHeight: max(280, geo.size.height - (heroSplit.highlights.isEmpty ? 40 : 210)),
                 viewportWidth: geo.size.width,
                 viewMode: viewMode,
                 density: density
             )
-            let pages = buildPages(
-                highlights: heroSplit.highlights,
-                remainder: heroSplit.remainder,
-                firstPageSize: max(1, heroSplit.highlights.isEmpty ? perPage : max(1, perPage - 2)),
-                regularPageSize: perPage
-            )
+            let pages: [[RSSEntry]] = hasMagazineCover
+                ? [magazineCover.allCoverEntries] + PageChunker.paginate(entries: magazineCover.remainder, pageSize: perPage)
+                : buildPages(
+                    highlights: heroSplit.highlights,
+                    remainder: heroSplit.remainder,
+                    firstPageSize: max(1, heroSplit.highlights.isEmpty ? perPage : max(1, perPage - 2)),
+                    regularPageSize: perPage
+                )
             let safePage = min(currentPage, max(0, pages.count - 1))
 
             ZStack {
@@ -53,6 +60,7 @@ struct PagedStackFeedView: View {
                     if dragY < 0 && safePage + 1 < pages.count {
                         pageSurface(
                             items: pages[safePage + 1],
+                            magazineCover: nil,
                             hero: [],
                             pageIndex: safePage + 1,
                             totalPages: pages.count,
@@ -80,7 +88,8 @@ struct PagedStackFeedView: View {
 
                     pageSurface(
                         items: pages[safePage],
-                        hero: safePage == 0 ? heroSplit.highlights : [],
+                        magazineCover: (hasMagazineCover && safePage == 0) ? magazineCover : nil,
+                        hero: (!hasMagazineCover && safePage == 0) ? heroSplit.highlights : [],
                         pageIndex: safePage,
                         totalPages: pages.count,
                         width: geo.size.width,
@@ -95,7 +104,8 @@ struct PagedStackFeedView: View {
                     if dragY > 0 && safePage > 0 {
                         pageSurface(
                             items: pages[safePage - 1],
-                            hero: safePage - 1 == 0 ? heroSplit.highlights : [],
+                            magazineCover: (hasMagazineCover && safePage - 1 == 0) ? magazineCover : nil,
+                            hero: (!hasMagazineCover && safePage - 1 == 0) ? heroSplit.highlights : [],
                             pageIndex: safePage - 1,
                             totalPages: pages.count,
                             width: geo.size.width,
@@ -118,16 +128,17 @@ struct PagedStackFeedView: View {
                     if safePage == pages.count - 1 && dragY < -12 && store.preferences.pullUpToMarkAllRead && store.currentDestination != .readLater {
                         pullUpMarkAllBadge(progress: min(1, abs(dragY) / markAllTrigger))
                             .frame(maxHeight: .infinity, alignment: .bottom)
-                            .padding(.bottom, 34)
+                            .padding(.bottom, 58)
                             .zIndex(4)
                     }
 
-                    // Minimal page pill indicator
-                    pagePill(current: safePage + 1, total: pages.count)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                        .padding(.trailing, 14)
-                        .padding(.bottom, 10)
-                        .zIndex(5)
+                    // Tappable compact page navigation bar
+                    if pages.count > 1 {
+                        pageBar(current: safePage, total: pages.count, hasCover: hasMagazineCover, pages: pages)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                            .padding(.bottom, 10)
+                            .zIndex(5)
+                    }
                 }
             }
             .contentShape(Rectangle())
@@ -162,6 +173,7 @@ struct PagedStackFeedView: View {
     @ViewBuilder
     private func pageSurface(
         items: [RSSEntry],
+        magazineCover: PageChunker.MagazineCoverSplit?,
         hero: [RSSEntry],
         pageIndex: Int,
         totalPages: Int,
@@ -170,47 +182,57 @@ struct PagedStackFeedView: View {
     ) -> some View {
         let isWide = width >= 680
         VStack(alignment: .leading, spacing: 0) {
-            if !hero.isEmpty {
-                TodayHeroCarousel(entries: hero, onTap: onOpenArticle)
-            }
-
-            if viewMode == .cards {
-                let columns = isWide ? (width >= 980 ? 3 : 2) : 1
-                let colSpacing: CGFloat = (metrics.formFactor == .duoUnfolded && columns == 2)
-                    ? CGFloat(metrics.hingeGutterWidth)
-                    : 12
-                let gridColumns = Array(repeating: GridItem(.flexible(), spacing: colSpacing), count: columns)
-                LazyVGrid(columns: gridColumns, spacing: 12) {
-                    ForEach(items) { entry in
-                        wrappedRow(entry: entry, pageItems: items, pageIndex: pageIndex)
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.top, 10)
-            } else if viewMode == .magazine && isWide {
-                let magSpacing: CGFloat = (metrics.formFactor == .duoUnfolded) ? CGFloat(metrics.hingeGutterWidth) : 0
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: magSpacing), GridItem(.flexible(), spacing: magSpacing)], spacing: 0) {
-                    ForEach(items) { entry in
-                        wrappedRow(entry: entry, pageItems: items, pageIndex: pageIndex)
-                    }
-                }
-            } else if viewMode == .fullArticles, let entry = items.first {
-                ScrollView {
-                    ArticleRowView(
-                        entry: entry,
-                        viewMode: .fullArticles,
-                        density: density,
-                        onOpenWebsite: {
-                            if let url = URL(string: entry.url) {
-                                store.directBrowserURL = url
-                            }
-                        }
-                    )
-                }
+            if let magazineCover {
+                MagazineCoverView(
+                    cover: magazineCover,
+                    availableHeight: height - (totalPages > 1 ? 52 : 12),
+                    totalPages: totalPages,
+                    onTap: onOpenArticle,
+                    onDigDeeper: { store.deepDiveEntry = $0 }
+                )
             } else {
-                VStack(spacing: 0) {
-                    ForEach(items) { entry in
-                        wrappedRow(entry: entry, pageItems: items, pageIndex: pageIndex)
+                if !hero.isEmpty {
+                    TodayHeroCarousel(entries: hero, onTap: onOpenArticle)
+                }
+
+                if viewMode == .cards {
+                    let columns = isWide ? (width >= 980 ? 3 : 2) : 1
+                    let colSpacing: CGFloat = (metrics.formFactor == .duoUnfolded && columns == 2)
+                        ? CGFloat(metrics.hingeGutterWidth)
+                        : 12
+                    let gridColumns = Array(repeating: GridItem(.flexible(), spacing: colSpacing), count: columns)
+                    LazyVGrid(columns: gridColumns, spacing: 12) {
+                        ForEach(items) { entry in
+                            wrappedRow(entry: entry, pageItems: items, pageIndex: pageIndex)
+                        }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.top, 10)
+                } else if viewMode == .magazine && isWide {
+                    let magSpacing: CGFloat = (metrics.formFactor == .duoUnfolded) ? CGFloat(metrics.hingeGutterWidth) : 0
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: magSpacing), GridItem(.flexible(), spacing: magSpacing)], spacing: 0) {
+                        ForEach(items) { entry in
+                            wrappedRow(entry: entry, pageItems: items, pageIndex: pageIndex)
+                        }
+                    }
+                } else if viewMode == .fullArticles, let entry = items.first {
+                    ScrollView {
+                        ArticleRowView(
+                            entry: entry,
+                            viewMode: .fullArticles,
+                            density: density,
+                            onOpenWebsite: {
+                                if let url = URL(string: entry.url) {
+                                    store.directBrowserURL = url
+                                }
+                            }
+                        )
+                    }
+                } else {
+                    VStack(spacing: 0) {
+                        ForEach(items) { entry in
+                            wrappedRow(entry: entry, pageItems: items, pageIndex: pageIndex)
+                        }
                     }
                 }
             }
@@ -219,21 +241,34 @@ struct PagedStackFeedView: View {
 
             // Last page bottom quick-action strip for accessibility / tap alternative
             if pageIndex == totalPages - 1 && store.currentDestination != .readLater && !items.isEmpty {
-                HStack {
+                HStack(spacing: 12) {
                     Button(action: onMarkAllRead) {
                         Label("Mark All Read", systemImage: "checkmark.circle.fill")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(palette.accent)
                     }
                     Spacer()
-                    if store.preferences.pullUpToMarkAllRead {
+                    if let nextDest = store.nextUnreadDestination() {
+                        Button {
+                            store.selectDestination(nextDest)
+                            Haptics.pageSnap()
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text("Next: \(nextDest.title)")
+                                    .lineLimit(1)
+                                Image(systemName: "arrow.right")
+                            }
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(palette.titleUnread)
+                        }
+                    } else if store.preferences.pullUpToMarkAllRead {
                         Text("or pull up ↑")
                             .font(.system(size: 11.5))
                             .foregroundStyle(palette.metadata)
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.bottom, 12)
+                .padding(.bottom, totalPages > 1 ? 52 : 14)
             }
         }
         .frame(width: width, height: height, alignment: .top)
@@ -412,14 +447,71 @@ struct PagedStackFeedView: View {
         .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
     }
 
-    private func pagePill(current: Int, total: Int) -> some View {
-        Text("\(current) / \(total)")
-            .font(.system(size: 11, weight: .semibold))
-            .monospacedDigit()
-            .foregroundStyle(palette.badgeText)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 5)
-            .classicGlassChrome(in: Capsule())
-            .allowsHitTesting(false)
+    private func pageBar(current: Int, total: Int, hasCover: Bool, pages: [[RSSEntry]]) -> some View {
+        let visibleIndices: [Int] = {
+            if total <= 5 { return Array(0..<total) }
+            let start = max(0, min(current - 2, total - 5))
+            return Array(start..<(start + 5))
+        }()
+
+        return HStack(spacing: 4) {
+            Button {
+                jumpToPage(current - 1, from: current, pages: pages)
+            } label: {
+                Image(systemName: "chevron.left")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(current > 0 ? palette.titleUnread : palette.metadata.opacity(0.4))
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .disabled(current == 0)
+
+            ForEach(visibleIndices, id: \.self) { idx in
+                let active = idx == current
+                let label = (hasCover && idx == 0) ? "Cover" : "\(idx + 1)"
+                Button {
+                    jumpToPage(idx, from: current, pages: pages)
+                } label: {
+                    Text(label)
+                        .font(.system(size: 11, weight: active ? .bold : .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(active ? .white : palette.badgeText)
+                        .padding(.horizontal, active ? 9 : 6)
+                        .frame(height: 24)
+                        .background(active ? palette.accent : Color.clear, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+
+            Button {
+                jumpToPage(current + 1, from: current, pages: pages)
+            } label: {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(current + 1 < total ? palette.titleUnread : palette.metadata.opacity(0.4))
+                    .frame(width: 28, height: 28)
+            }
+            .buttonStyle(.plain)
+            .disabled(current + 1 >= total)
+        }
+        .padding(.horizontal, 6)
+        .padding(.vertical, 3)
+        .classicGlassChrome(in: Capsule(), interactive: true)
+        .shadow(color: .black.opacity(palette.isDark ? 0.3 : 0.12), radius: 8, y: 2)
+    }
+
+    private func jumpToPage(_ target: Int, from current: Int, pages: [[RSSEntry]]) {
+        guard target >= 0 && target < pages.count && target != current else { return }
+        let passedIDs = (target > current && store.preferences.autoMarkReadOnPageFlip && store.currentDestination != .readLater)
+            ? PageChunker.entryIDsPassedWhenAdvancing(from: current, to: target, pages: pages)
+            : []
+        withAnimation(.spring(response: 0.3, dampingFraction: 0.88)) {
+            currentPage = target
+            dragY = 0
+        }
+        Haptics.pageSnap()
+        if !passedIDs.isEmpty {
+            store.setEntriesStatus(passedIDs, status: .read, showUndo: false)
+        }
     }
 }

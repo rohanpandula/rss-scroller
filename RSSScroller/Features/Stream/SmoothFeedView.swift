@@ -15,13 +15,26 @@ struct SmoothFeedView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
-        let heroSplit = isTodayView && viewMode != .fullArticles && entries.count > 4
+        let magazineCover = (viewMode == .magazine && entries.count >= 5)
+            ? PageChunker.buildMagazineCover(entries: entries, triageScores: store.triageScores)
+            : PageChunker.MagazineCoverSplit(lead: nil, topFour: [], remainder: entries)
+        let hasMagazineCover = magazineCover.hasCover
+
+        let heroSplit = (!hasMagazineCover && isTodayView && viewMode != .fullArticles && entries.count > 4)
             ? PageChunker.splitTodayHighlights(entries: entries, maxHighlights: 3)
-            : (highlights: [RSSEntry](), remainder: entries)
+            : (highlights: [RSSEntry](), remainder: magazineCover.remainder)
 
         ScrollView {
             LazyVStack(spacing: 0) {
-                if !heroSplit.highlights.isEmpty {
+                if hasMagazineCover {
+                    MagazineCoverView(
+                        cover: magazineCover,
+                        availableHeight: nil,
+                        totalPages: 1,
+                        onTap: onOpenArticle,
+                        onDigDeeper: { store.deepDiveEntry = $0 }
+                    )
+                } else if !heroSplit.highlights.isEmpty {
                     TodayHeroCarousel(entries: heroSplit.highlights, onTap: onOpenArticle)
                 }
 
@@ -48,18 +61,40 @@ struct SmoothFeedView: View {
                 }
 
                 if store.currentDestination != .readLater && !entries.isEmpty {
-                    Button(action: onMarkAllRead) {
-                        HStack(spacing: 8) {
-                            Image(systemName: "checkmark.circle.fill")
-                            Text("Mark All as Read")
+                    HStack(spacing: 12) {
+                        Button(action: onMarkAllRead) {
+                            HStack(spacing: 8) {
+                                Image(systemName: "checkmark.circle.fill")
+                                Text("Mark All as Read")
+                            }
+                            .font(.system(size: 14.5, weight: .semibold))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 22)
+                            .padding(.vertical, 12)
+                            .background(palette.accent, in: Capsule())
                         }
-                        .font(.system(size: 14.5, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 24)
-                        .padding(.vertical, 12)
-                        .background(palette.accent, in: Capsule())
+                        if let nextDest = store.nextUnreadDestination() {
+                            Button {
+                                store.selectDestination(nextDest)
+                                Haptics.pageSnap()
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text("Next: \(nextDest.title)")
+                                        .lineLimit(1)
+                                    Image(systemName: "arrow.right")
+                                }
+                                .font(.system(size: 13.5, weight: .semibold))
+                                .foregroundStyle(palette.accent)
+                                .padding(.horizontal, 16)
+                                .padding(.vertical, 12)
+                                .overlay {
+                                    Capsule().stroke(palette.accent.opacity(0.45), lineWidth: 1)
+                                }
+                            }
+                        }
                     }
                     .padding(.vertical, 28)
+                    .padding(.horizontal, 14)
                 }
             }
         }

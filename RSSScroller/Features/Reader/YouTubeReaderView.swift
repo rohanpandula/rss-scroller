@@ -5,6 +5,20 @@ import WebKit
 #if canImport(UIKit)
 struct YouTubeEmbedView: UIViewRepresentable {
     let videoID: String
+    var seekSeconds: Int? = nil
+
+    final class Coordinator {
+        var lastLoadedURL: String?
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    private var embedURL: URL? {
+        let suffix = seekSeconds.map { "&start=\(max(0, $0))&autoplay=1" } ?? ""
+        return URL(string: "https://www.youtube-nocookie.com/embed/\(videoID)?playsinline=1&rel=0\(suffix)")
+    }
 
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -18,8 +32,9 @@ struct YouTubeEmbedView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
-        guard let url = URL(string: "https://www.youtube-nocookie.com/embed/\(videoID)?playsinline=1&rel=0") else { return }
-        if uiView.url?.absoluteString != url.absoluteString {
+        guard let url = embedURL else { return }
+        if context.coordinator.lastLoadedURL != url.absoluteString {
+            context.coordinator.lastLoadedURL = url.absoluteString
             uiView.load(URLRequest(url: url))
         }
     }
@@ -27,6 +42,20 @@ struct YouTubeEmbedView: UIViewRepresentable {
 #else
 struct YouTubeEmbedView: NSViewRepresentable {
     let videoID: String
+    var seekSeconds: Int? = nil
+
+    final class Coordinator {
+        var lastLoadedURL: String?
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator()
+    }
+
+    private var embedURL: URL? {
+        let suffix = seekSeconds.map { "&start=\(max(0, $0))&autoplay=1" } ?? ""
+        return URL(string: "https://www.youtube-nocookie.com/embed/\(videoID)?playsinline=1&rel=0\(suffix)")
+    }
 
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
@@ -35,8 +64,9 @@ struct YouTubeEmbedView: NSViewRepresentable {
     }
 
     func updateNSView(_ nsView: WKWebView, context: Context) {
-        guard let url = URL(string: "https://www.youtube-nocookie.com/embed/\(videoID)?playsinline=1&rel=0") else { return }
-        if nsView.url?.absoluteString != url.absoluteString {
+        guard let url = embedURL else { return }
+        if context.coordinator.lastLoadedURL != url.absoluteString {
+            context.coordinator.lastLoadedURL = url.absoluteString
             nsView.load(URLRequest(url: url))
         }
     }
@@ -46,6 +76,7 @@ struct YouTubeEmbedView: NSViewRepresentable {
 struct YouTubeReaderView: View {
     let entry: RSSEntry
     let videoID: String
+    var externalSeekSeconds: Binding<Int?>? = nil
     let onOpenAsk: () -> Void
 
     @Environment(ScrollerStore.self) private var store
@@ -53,14 +84,21 @@ struct YouTubeReaderView: View {
     @State private var detail: YouTubeSummary?
     @State private var isLoading = false
     @State private var showTranscript = false
+    @State private var localSeekSeconds: Int? = nil
+
+    private var activeSeekSeconds: Int? {
+        externalSeekSeconds?.wrappedValue ?? localSeekSeconds
+    }
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                YouTubeEmbedView(videoID: videoID)
-                    .frame(height: 248)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .background(Color.black, in: RoundedRectangle(cornerRadius: 12))
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
+                    YouTubeEmbedView(videoID: videoID, seekSeconds: activeSeekSeconds)
+                        .frame(height: 248)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .background(Color.black, in: RoundedRectangle(cornerRadius: 12))
+                        .id("yt-player")
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(spacing: 8) {
@@ -130,18 +168,36 @@ struct YouTubeReaderView: View {
                 }
 
                 if let segments = detail?.transcriptSegments, !segments.isEmpty {
-                    DisclosureGroup("Transcript (\(segments.count) lines)", isExpanded: $showTranscript) {
-                        LazyVStack(alignment: .leading, spacing: 8) {
+                    DisclosureGroup("Transcript (\(segments.count) lines · tap to jump)", isExpanded: $showTranscript) {
+                        LazyVStack(alignment: .leading, spacing: 6) {
                             ForEach(segments.prefix(200)) { seg in
-                                HStack(alignment: .top, spacing: 10) {
-                                    Text(seg.timestampString)
-                                        .font(.system(size: 11.5, design: .monospaced))
-                                        .foregroundStyle(palette.accent)
-                                        .frame(width: 44, alignment: .leading)
-                                    Text(seg.text)
-                                        .font(.system(size: 13.5))
-                                        .foregroundStyle(palette.snippet)
+                                Button {
+                                    let target = max(0, Int(seg.start))
+                                    if let ext = externalSeekSeconds {
+                                        ext.wrappedValue = target
+                                    } else {
+                                        localSeekSeconds = target
+                                    }
+                                    Haptics.subtleSelection()
+                                    withAnimation(.easeInOut(duration: 0.25)) {
+                                        proxy.scrollTo("yt-player", anchor: .top)
+                                    }
+                                } label: {
+                                    HStack(alignment: .top, spacing: 10) {
+                                        Text(seg.timestampString)
+                                            .font(.system(size: 11.5, weight: .semibold, design: .monospaced))
+                                            .foregroundStyle(palette.accent)
+                                            .frame(width: 48, alignment: .leading)
+                                        Text(seg.text)
+                                            .font(.system(size: 13.5))
+                                            .foregroundStyle(palette.snippet)
+                                            .multilineTextAlignment(.leading)
+                                        Spacer(minLength: 0)
+                                    }
+                                    .padding(.vertical, 3)
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
                             }
                         }
                         .padding(.top, 8)
@@ -154,6 +210,13 @@ struct YouTubeReaderView: View {
             .padding(.top, 56)
             .padding(.bottom, 86)
             .frame(maxWidth: .infinity)
+            }
+            .onChange(of: externalSeekSeconds?.wrappedValue) { _, newValue in
+                guard newValue != nil else { return }
+                withAnimation(.easeInOut(duration: 0.25)) {
+                    proxy.scrollTo("yt-player", anchor: .top)
+                }
+            }
         }
         .background(palette.background)
         .task(id: videoID) {
