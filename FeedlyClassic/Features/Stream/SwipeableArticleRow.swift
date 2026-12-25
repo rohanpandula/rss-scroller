@@ -1,0 +1,171 @@
+import FeedlyClassicCore
+import SwiftUI
+
+struct SwipeableArticleRow<Content: View>: View {
+    let entry: RSSEntry
+    let onTap: () -> Void
+    let onShortSwipeLeft: () -> Void
+    let onLongSwipeLeft: () -> Void
+    let onSwipeRight: () -> Void
+    let onMarkAboveRead: () -> Void
+    let onFetchFullText: () -> Void
+    let onOpenBrowser: () -> Void
+    @ViewBuilder let content: () -> Content
+
+    @Environment(FeedlyStore.self) private var store
+    @Environment(\.classicPalette) private var palette
+
+    @State private var offsetX: CGFloat = 0
+    @State private var lockedAxis: Axis?
+    @State private var triggeredHapticStage: Int = 0
+
+    private let shortLeftThreshold: CGFloat = -64
+    private let longLeftThreshold: CGFloat = -148
+    private let rightThreshold: CGFloat = 64
+
+    var body: some View {
+        ZStack {
+            actionBackdrop
+
+            content()
+                .background(palette.cardBackground)
+                .offset(x: offsetX)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if abs(offsetX) < 4 {
+                        onTap()
+                    } else {
+                        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) { offsetX = 0 }
+                    }
+                }
+                .simultaneousGesture(horizontalSwipeGesture)
+        }
+        .clipped()
+        .contextMenu {
+            Button {
+                onSwipeRight()
+            } label: {
+                Label(entry.starred ? "Remove from Read Later" : "Save for Later", systemImage: entry.starred ? "bookmark.slash" : "bookmark")
+            }
+            Button {
+                onShortSwipeLeft()
+            } label: {
+                Label(entry.isUnread ? "Mark as Read" : "Keep Unread", systemImage: entry.isUnread ? "checkmark.circle" : "circle.fill")
+            }
+            Button {
+                onMarkAboveRead()
+            } label: {
+                Label("Mark Above as Read", systemImage: "checkmark.rectangle.stack")
+            }
+            Divider()
+            Button {
+                onFetchFullText()
+            } label: {
+                Label("Fetch Full Article", systemImage: "doc.text.magnifyingglass")
+            }
+            Button {
+                onOpenBrowser()
+            } label: {
+                Label("Open Website", systemImage: "safari")
+            }
+            if let url = URL(string: entry.url) {
+                ShareLink(item: url, subject: Text(entry.title)) {
+                    Label("Share Link", systemImage: "square.and.arrow.up")
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var actionBackdrop: some View {
+        if offsetX < -4 {
+            let isLong = offsetX <= longLeftThreshold
+            HStack {
+                Spacer()
+                HStack(spacing: 6) {
+                    if isLong {
+                        Text("Page Read")
+                            .font(.system(size: 12, weight: .bold))
+                        Image(systemName: "checkmark.circle.fill")
+                            .font(.system(size: 19, weight: .bold))
+                    } else {
+                        Image(systemName: entry.isUnread ? "checkmark" : "arrow.uturn.backward")
+                            .font(.system(size: 17, weight: .bold))
+                    }
+                }
+                .foregroundStyle(.white)
+                .padding(.trailing, 20)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(isLong ? palette.accent : (offsetX <= shortLeftThreshold ? palette.accent.opacity(0.88) : palette.metadata.opacity(0.55)))
+        } else if offsetX > 4 {
+            let armed = offsetX >= rightThreshold
+            HStack {
+                HStack(spacing: 6) {
+                    Image(systemName: entry.starred ? "bookmark.slash.fill" : "bookmark.fill")
+                        .font(.system(size: 17, weight: .bold))
+                    if armed {
+                        Text(entry.starred ? "Unsave" : "Save")
+                            .font(.system(size: 12, weight: .bold))
+                    }
+                }
+                .foregroundStyle(.white)
+                .padding(.leading, 20)
+                Spacer()
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(armed ? palette.accent : palette.metadata.opacity(0.55))
+        }
+    }
+
+    private var horizontalSwipeGesture: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if lockedAxis == nil {
+                    if abs(dx) > abs(dy) * 1.25 {
+                        lockedAxis = .horizontal
+                    } else if abs(dy) > abs(dx) * 1.15 {
+                        lockedAxis = .vertical
+                    }
+                }
+                guard lockedAxis == .horizontal else { return }
+                let clamped = max(-220, min(140, dx))
+                offsetX = clamped
+
+                let stage: Int
+                if clamped <= longLeftThreshold {
+                    stage = -2
+                } else if clamped <= shortLeftThreshold {
+                    stage = -1
+                } else if clamped >= rightThreshold {
+                    stage = 1
+                } else {
+                    stage = 0
+                }
+                if stage != triggeredHapticStage && stage != 0 {
+                    Haptics.actionThreshold()
+                }
+                triggeredHapticStage = stage
+            }
+            .onEnded { value in
+                defer {
+                    lockedAxis = nil
+                    triggeredHapticStage = 0
+                }
+                guard lockedAxis == .horizontal else { return }
+                let finalX = value.translation.width
+                if finalX <= longLeftThreshold && store.preferences.swipeLeftLong != .none {
+                    onLongSwipeLeft()
+                } else if finalX <= shortLeftThreshold && store.preferences.swipeLeftShort != .none {
+                    onShortSwipeLeft()
+                } else if finalX >= rightThreshold && store.preferences.swipeRight != .none {
+                    onSwipeRight()
+                }
+                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                    offsetX = 0
+                }
+            }
+    }
+}

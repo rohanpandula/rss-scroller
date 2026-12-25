@@ -1,0 +1,5 @@
+// Copy to Config/Local.xcconfig (gitignored) for personal device signing & server defaults.
+DEVELOPMENT_TEAM = YOUR_TEAM_ID
+PRODUCT_BUNDLE_IDENTIFIER = com.example.rssscroller
+DEFAULT_RSS_URL = http:/$()/localhost:8195
+DEFAULT_AI_URL = http:/$()/localhost:8196

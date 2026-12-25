@@ -1,0 +1,17 @@
+.DS_Store
+.build/
+DerivedData/
+build/
+*.xcuserdata
+*.xcworkspace/xcuserdata/
+*.ipa
+*.dSYM.zip
+*.dSYM
+.env
+Config/Local.xcconfig
+server/**/.env
+server/**/pgdata/
+server/**/data/
+__pycache__/
+*.pyc
+.pytest_cache/

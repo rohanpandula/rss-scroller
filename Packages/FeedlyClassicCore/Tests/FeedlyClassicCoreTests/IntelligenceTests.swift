@@ -1,0 +1,130 @@
+import Foundation
+import XCTest
+@testable import FeedlyClassicCore
+
+private final class StubHTTPTransport: HTTPTransport, @unchecked Sendable {
+    let handler: (URLRequest) throws -> (Data, Int)
+    init(_ handler: @escaping (URLRequest) throws -> (Data, Int)) {
+        self.handler = handler
+    }
+    func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        let (data, code) = try handler(request)
+        return (data, HTTPURLResponse(url: request.url!, statusCode: code, httpVersion: nil, headerFields: nil)!)
+    }
+}
+
+final class IntelligenceTests: XCTestCase {
+    func testYouTubeURLParser() {
+        XCTAssertEqual(YouTubeURLParser.extractVideoID(from: "https://www.youtube.com/watch?v=dQw4w9WgXcQ"), "dQw4w9WgXcQ")
+        XCTAssertEqual(YouTubeURLParser.extractVideoID(from: "https://youtu.be/dQw4w9WgXcQ?t=10"), "dQw4w9WgXcQ")
+        XCTAssertEqual(YouTubeURLParser.extractVideoID(from: "https://www.youtube.com/shorts/abc123DEF45"), "abc123DEF45")
+        XCTAssertNil(YouTubeURLParser.extractVideoID(from: "https://daringfireball.net/linked/2026"))
+        XCTAssertTrue(YouTubeURLParser.looksLikeYouTubeInput("@mkbhd"))
+        XCTAssertTrue(YouTubeURLParser.looksLikeYouTubeInput("UCBJycsmduvYEL83R_U4JriQ"))
+        XCTAssertFalse(YouTubeURLParser.looksLikeYouTubeInput("https://sixcolors.com/feed/"))
+    }
+
+    func testLocalIntelligenceClusterAndTriage() {
+        let now = Date()
+        let e1 = RSSEntry(id: 1, feedId: 10, title: "Apple Launches M5 MacBook Air Laptop", url: "https://a.com/1", content: String(repeating: "Detailed review analysis. ", count: 350), publishedAt: now)
+        let e2 = RSSEntry(id: 2, feedId: 20, title: "Apple Launches M5 MacBook Air Today", url: "https://b.com/2", content: "Short blurb.", publishedAt: now.addingTimeInterval(-600))
+        let e3 = RSSEntry(id: 3, feedId: 30, title: "Film Scanning With Macro Lenses", url: "https://c.com/3", content: "Camera notes.", publishedAt: now)
+
+        let clusters = LocalIntelligenceEngine.cluster(entries: [e1, e2, e3])
+        XCTAssertEqual(clusters.count, 1)
+        XCTAssertEqual(clusters[0].primaryArticleId, 1)
+        XCTAssertEqual(Set(clusters[0].memberIds), Set([1, 2]))
+
+        let afterSplit = LocalIntelligenceEngine.cluster(entries: [e1, e2, e3], cannotLink: [LocalIntelligenceEngine.pairIdentifier(1, 2)])
+        XCTAssertTrue(afterSplit.isEmpty)
+
+        let scores = LocalIntelligenceEngine.scoreTriage(entries: [e1, e2, e3], clusters: clusters, overrides: [3: .mustRead])
+        let byID = Dictionary(uniqueKeysWithValues: scores.map { ($0.articleId, $0) })
+        XCTAssertEqual(byID[3]?.bucket, .mustRead)
+        XCTAssertTrue(byID[3]?.userOverride == true)
+        XCTAssertGreaterThan(byID[1]?.score ?? 0, 60)
+    }
+
+    func testFeedlyAIClientBundleAndAsk() async throws {
+        let transport = StubHTTPTransport { req in
+            XCTAssertEqual(req.value(forHTTPHeaderField: "Authorization"), "Bearer tok123")
+            switch req.url?.path {
+            case "/api/v1/intelligence/bundle":
+                let json = """
+                {
+                  "clusters": [{"cluster_id":"c1","primary_article_id":10,"member_ids":[10,11],"divergence_note":"Price differs","reason":"2 sources"}],
+                  "triage_scores": [{"article_id":10,"bucket":"must_read","score":88.5,"reason":"Matches saved stories","user_override":false}],
+                  "youtube_summaries": [{"video_id":"dQw4w9WgXcQ","channel_title":"Chan","duration_seconds":305,"summary":"Summary text","transcript_segments":[],"updated_at":""}],
+                  "followed_stories": [],
+                  "unread_story_updates": 0,
+                  "watch_queries": [],
+                  "watch_hits": [],
+                  "unread_watch_hits": 0,
+                  "last_indexed_at": "2026-12-25T18:00:00Z"
+                }
+                """
+                return (Data(json.utf8), 200)
+            case "/api/v1/ask":
+                let json = """
+                {
+                  "answer": "Grounded reply.",
+                  "article_citations": [{"quote": "exact text", "context": "supports claim"}],
+                  "corpus_citations": [{"entry_id": 11, "feed_title": "Other", "title": "Related", "relevance": "corroborates"}]
+                }
+                """
+                return (Data(json.utf8), 200)
+            default:
+                return (Data(), 404)
+            }
+        }
+        let client = FeedlyAIClient(baseURL: URL(string: "http://localhost:8196")!, token: "tok123", transport: transport)
+        let bundle = try await client.fetchBundle()
+        XCTAssertEqual(bundle.clusters.count, 1)
+        XCTAssertEqual(bundle.triageScores.first?.bucket, .mustRead)
+        XCTAssertEqual(bundle.youtubeSummaries.first?.durationLabel, "5:05")
+
+        let ask = try await client.ask(entryId: 10, question: "Is this sourced?")
+        XCTAssertEqual(ask.answer, "Grounded reply.")
+        XCTAssertEqual(ask.articleCitations.count, 1)
+        XCTAssertEqual(ask.corpusCitations.first?.entryId, 11)
+    }
+
+    func testFeedlyAndInoreaderClientsDecodeStreams() async throws {
+        let feedlyTransport = StubHTTPTransport { req in
+            switch req.url?.path {
+            case "/v3/profile":
+                return (Data(#"{"id":"u1","email":"r@example.com"}"#.utf8), 200)
+            case "/v3/streams/contents":
+                let json = #"{"items":[{"id":"e1","title":"Feedly Story","unread":true,"published":1700000000000,"alternate":[{"href":"https://example.com"}],"origin":{"streamId":"feed/https://a.com/rss","title":"A"},"summary":{"content":"<p>Hi</p>"}}]}"#
+                return (Data(json.utf8), 200)
+            default:
+                return (Data("[]".utf8), 200)
+            }
+        }
+        let feedly = FeedlyCloudClient(bearerToken: "ftok", transport: feedlyTransport)
+        let fUser = try await feedly.verifyAccount()
+        XCTAssertEqual(fUser.username, "r@example.com")
+        let fEntries = try await feedly.entries(destination: .all, status: .unread, starredOnly: false, sort: .latest, limit: 10, offset: 0, search: nil, publishedAfter: nil, publishedBefore: nil)
+        XCTAssertEqual(fEntries.entries.first?.title, "Feedly Story")
+
+        let inoTransport = StubHTTPTransport { req in
+            if req.url?.path == "/reader/api/0/user-info" {
+                return (Data(#"{"userId":"99","userName":"rohan"}"#.utf8), 200)
+            }
+            let json = #"{"items":[{"id":"tag:google.com,2005:reader/item/1","title":"Ino Story","published":1700000000,"categories":[],"canonical":[{"href":"https://ino.example"}],"origin":{"streamId":"feed/http://b.com/rss","title":"B"},"summary":{"content":"<p>Body</p>"}}]}"#
+            return (Data(json.utf8), 200)
+        }
+        let ino = InoreaderClient(bearerToken: "itok", transport: inoTransport)
+        let iUser = try await ino.verifyAccount()
+        XCTAssertEqual(iUser.username, "rohan")
+        let iEntries = try await ino.entries(destination: .all, status: .unread, starredOnly: false, sort: .latest, limit: 10, offset: 0, search: nil, publishedAfter: nil, publishedBefore: nil)
+        XCTAssertEqual(iEntries.entries.first?.title, "Ino Story")
+    }
+
+    func testBackwardCompatibleServerConfigDecoding() throws {
+        let oldJSON = #"{"baseURLString":"http://localhost:8195","authMethod":"apiKey","username":"reader"}"#
+        let cfg = try JSONDecoder().decode(ServerAccountConfig.self, from: Data(oldJSON.utf8))
+        XCTAssertEqual(cfg.provider, .miniflux)
+        XCTAssertEqual(cfg.aiServerURLString, "http://localhost:8196")
+    }
+}

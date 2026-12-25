@@ -1,0 +1,4 @@
+PRODUCT_BUNDLE_IDENTIFIER = com.rohanpandula.rssscroller
+DEFAULT_RSS_URL = http:/$()/localhost:8195
+DEFAULT_AI_URL = http:/$()/localhost:8196
+#include? "Local.xcconfig"

@@ -1,0 +1,72 @@
+name: RSSScroller
+options:
+  bundleIdPrefix: com.rohanpandula
+  deploymentTarget:
+    iOS: "18.0"
+    macOS: "15.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_PREVIEWS: YES
+configFiles:
+  Debug: Config/Base.xcconfig
+  Release: Config/Base.xcconfig
+packages:
+  FeedlyClassicCore:
+    path: Packages/FeedlyClassicCore
+targets:
+  RSSScroller:
+    type: application
+    platform: auto
+    supportedDestinations:
+      - iOS
+      - macOS
+    sources:
+      - path: FeedlyClassic
+        excludes:
+          - "**/*.md"
+    info:
+      path: FeedlyClassic/Info.plist
+      properties:
+        CFBundleDisplayName: RSS Scroller
+        CFBundleShortVersionString: "1.0.0"
+        CFBundleVersion: "1"
+        DEFAULT_RSS_URL: $(DEFAULT_RSS_URL)
+        DEFAULT_AI_URL: $(DEFAULT_AI_URL)
+        ITSAppUsesNonExemptEncryption: false
+        LSApplicationCategoryType: public.app-category.news
+        LSRequiresIPhoneOS: true
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        UIBackgroundModes:
+          - fetch
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        UISupportedInterfaceOrientations~ipad:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationPortraitUpsideDown
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+    settings:
+      base:
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGN_ENTITLEMENTS[sdk=macosx*]: FeedlyClassic/RSSScroller-macOS.entitlements
+        ENABLE_HARDENED_RUNTIME[sdk=macosx*]: YES
+    dependencies:
+      - package: FeedlyClassicCore
+schemes:
+  RSSScroller:
+    build:
+      targets:
+        RSSScroller: all

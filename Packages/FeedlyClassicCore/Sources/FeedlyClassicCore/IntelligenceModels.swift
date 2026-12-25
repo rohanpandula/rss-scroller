@@ -1,0 +1,611 @@
+import Foundation
+
+// MARK: - Story Deduplication (Feature 1)
+
+public struct StoryCluster: Codable, Identifiable, Hashable, Sendable {
+    public let clusterId: String
+    public let primaryArticleId: Int
+    public let memberIds: [Int]
+    public let divergenceNote: String
+    public let reason: String
+
+    public var id: String { clusterId }
+
+    public init(
+        clusterId: String,
+        primaryArticleId: Int,
+        memberIds: [Int],
+        divergenceNote: String = "",
+        reason: String = ""
+    ) {
+        self.clusterId = clusterId
+        self.primaryArticleId = primaryArticleId
+        self.memberIds = memberIds
+        self.divergenceNote = divergenceNote
+        self.reason = reason
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case clusterId = "cluster_id"
+        case primaryArticleId = "primary_article_id"
+        case memberIds = "member_ids"
+        case divergenceNote = "divergence_note"
+        case reason
+    }
+}
+
+// MARK: - Triage Mode (Feature 2)
+
+public enum TriageBucket: String, Codable, CaseIterable, Identifiable, Sendable {
+    case mustRead = "must_read"
+    case skim
+    case skip
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .mustRead: "Must Read"
+        case .skim: "Skim"
+        case .skip: "Skip"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .mustRead: "MUST READ"
+        case .skim: "SKIM"
+        case .skip: "SKIP"
+        }
+    }
+}
+
+public struct TriagePrediction: Codable, Identifiable, Hashable, Sendable {
+    public let articleId: Int
+    public let bucket: TriageBucket
+    public let score: Double
+    public let reason: String
+    public let userOverride: Bool
+
+    public var id: Int { articleId }
+
+    public init(
+        articleId: Int,
+        bucket: TriageBucket,
+        score: Double,
+        reason: String,
+        userOverride: Bool = false
+    ) {
+        self.articleId = articleId
+        self.bucket = bucket
+        self.score = score
+        self.reason = reason
+        self.userOverride = userOverride
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case articleId = "article_id"
+        case bucket
+        case score
+        case reason
+        case userOverride = "user_override"
+    }
+}
+
+public enum FeedFeedbackEvent: String, Codable, Sendable {
+    case open
+    case finish
+    case dwell
+    case save
+    case skip
+    case triageMustRead = "triage_must_read"
+    case triageSkim = "triage_skim"
+    case triageSkip = "triage_skip"
+}
+
+// MARK: - Story Following (Feature 3)
+
+public struct StoryUpdate: Codable, Identifiable, Hashable, Sendable {
+    public let id: Int
+    public let storyId: Int
+    public let articleId: Int?
+    public let articleTitle: String
+    public let articleURL: String
+    public let sourceTitle: String
+    public let summaryOneLine: String
+    public var isRead: Bool
+    public var feedback: String
+    public let createdAt: String
+
+    public init(
+        id: Int,
+        storyId: Int,
+        articleId: Int? = nil,
+        articleTitle: String,
+        articleURL: String,
+        sourceTitle: String,
+        summaryOneLine: String,
+        isRead: Bool = false,
+        feedback: String = "",
+        createdAt: String = ""
+    ) {
+        self.id = id
+        self.storyId = storyId
+        self.articleId = articleId
+        self.articleTitle = articleTitle
+        self.articleURL = articleURL
+        self.sourceTitle = sourceTitle
+        self.summaryOneLine = summaryOneLine
+        self.isRead = isRead
+        self.feedback = feedback
+        self.createdAt = createdAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case storyId = "story_id"
+        case articleId = "article_id"
+        case articleTitle = "article_title"
+        case articleURL = "article_url"
+        case sourceTitle = "source_title"
+        case summaryOneLine = "summary_one_line"
+        case isRead = "is_read"
+        case feedback
+        case createdAt = "created_at"
+    }
+}
+
+public struct FollowedStory: Codable, Identifiable, Hashable, Sendable {
+    public let id: Int
+    public let title: String
+    public let seedArticleId: Int?
+    public let baselineFacts: [String]
+    public let entities: [String]
+    public let trackWeb: Bool
+    public let muted: Bool
+    public let createdAt: String
+    public let lastCheckedAt: String?
+    public var updates: [StoryUpdate]
+    public var unreadCount: Int
+
+    public init(
+        id: Int,
+        title: String,
+        seedArticleId: Int? = nil,
+        baselineFacts: [String] = [],
+        entities: [String] = [],
+        trackWeb: Bool = true,
+        muted: Bool = false,
+        createdAt: String = "",
+        lastCheckedAt: String? = nil,
+        updates: [StoryUpdate] = [],
+        unreadCount: Int = 0
+    ) {
+        self.id = id
+        self.title = title
+        self.seedArticleId = seedArticleId
+        self.baselineFacts = baselineFacts
+        self.entities = entities
+        self.trackWeb = trackWeb
+        self.muted = muted
+        self.createdAt = createdAt
+        self.lastCheckedAt = lastCheckedAt
+        self.updates = updates
+        self.unreadCount = unreadCount
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case title
+        case seedArticleId = "seed_article_id"
+        case baselineFacts = "baseline_facts"
+        case entities
+        case trackWeb = "track_web"
+        case muted
+        case createdAt = "created_at"
+        case lastCheckedAt = "last_checked_at"
+        case updates
+        case unreadCount = "unread_count"
+    }
+}
+
+// MARK: - Ask the Article / Video (Feature 4)
+
+public struct ArticleCitation: Codable, Hashable, Sendable {
+    public let quote: String
+    public let context: String
+
+    public init(quote: String, context: String) {
+        self.quote = quote
+        self.context = context
+    }
+}
+
+public struct CorpusCitation: Codable, Identifiable, Hashable, Sendable {
+    public let entryId: Int
+    public let feedTitle: String
+    public let title: String
+    public let relevance: String
+
+    public var id: Int { entryId }
+
+    public init(entryId: Int, feedTitle: String, title: String, relevance: String) {
+        self.entryId = entryId
+        self.feedTitle = feedTitle
+        self.title = title
+        self.relevance = relevance
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case entryId = "entry_id"
+        case feedTitle = "feed_title"
+        case title
+        case relevance
+    }
+}
+
+public struct AskResponse: Codable, Hashable, Sendable {
+    public let answer: String
+    public let articleCitations: [ArticleCitation]
+    public let corpusCitations: [CorpusCitation]
+
+    public init(
+        answer: String,
+        articleCitations: [ArticleCitation] = [],
+        corpusCitations: [CorpusCitation] = []
+    ) {
+        self.answer = answer
+        self.articleCitations = articleCitations
+        self.corpusCitations = corpusCitations
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case answer
+        case articleCitations = "article_citations"
+        case corpusCitations = "corpus_citations"
+    }
+}
+
+// MARK: - Feed Discovery (Feature 5)
+
+public struct FeedRecommendation: Codable, Identifiable, Hashable, Sendable {
+    public var id: String { feedURL }
+    public let title: String
+    public let feedURL: String
+    public let siteURL: String
+    public let reason: String
+    public let verified: Bool
+
+    public init(title: String, feedURL: String, siteURL: String, reason: String, verified: Bool = true) {
+        self.title = title
+        self.feedURL = feedURL
+        self.siteURL = siteURL
+        self.reason = reason
+        self.verified = verified
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case title
+        case feedURL = "feed_url"
+        case siteURL = "site_url"
+        case reason
+        case verified
+    }
+}
+
+// MARK: - YouTube as Feeds (Feature 6)
+
+public struct TranscriptSegment: Codable, Identifiable, Hashable, Sendable {
+    public var id: Double { start }
+    public let start: Double
+    public let duration: Double
+    public let text: String
+
+    public init(start: Double, duration: Double, text: String) {
+        self.start = start
+        self.duration = duration
+        self.text = text
+    }
+
+    public var timestampString: String {
+        let total = max(0, Int(start))
+        let m = total / 60
+        let s = total % 60
+        return String(format: "%d:%02d", m, s)
+    }
+}
+
+public struct YouTubeSummary: Codable, Identifiable, Hashable, Sendable {
+    public var id: String { videoId }
+    public let videoId: String
+    public let channelTitle: String
+    public let durationSeconds: Int
+    public let summary: String
+    public let transcriptSegments: [TranscriptSegment]
+    public let updatedAt: String
+
+    public init(
+        videoId: String,
+        channelTitle: String = "",
+        durationSeconds: Int = 0,
+        summary: String = "",
+        transcriptSegments: [TranscriptSegment] = [],
+        updatedAt: String = ""
+    ) {
+        self.videoId = videoId
+        self.channelTitle = channelTitle
+        self.durationSeconds = durationSeconds
+        self.summary = summary
+        self.transcriptSegments = transcriptSegments
+        self.updatedAt = updatedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case videoId = "video_id"
+        case channelTitle = "channel_title"
+        case durationSeconds = "duration_seconds"
+        case summary
+        case transcriptSegments = "transcript_segments"
+        case updatedAt = "updated_at"
+    }
+
+    public var durationLabel: String? {
+        guard durationSeconds > 0 else { return nil }
+        let h = durationSeconds / 3600
+        let m = (durationSeconds % 3600) / 60
+        let s = durationSeconds % 60
+        if h > 0 {
+            return String(format: "%d:%02d:%02d", h, m, s)
+        }
+        return String(format: "%d:%02d", m, s)
+    }
+}
+
+public struct YouTubeResolvedChannel: Codable, Hashable, Sendable {
+    public let channelId: String
+    public let title: String
+    public let feedURL: String
+
+    public init(channelId: String, title: String, feedURL: String) {
+        self.channelId = channelId
+        self.title = title
+        self.feedURL = feedURL
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case channelId = "channel_id"
+        case title
+        case feedURL = "feed_url"
+    }
+}
+
+public enum YouTubeURLParser {
+    public static func extractVideoID(from urlString: String) -> String? {
+        let lower = urlString.lowercased()
+        guard lower.contains("youtube.com") || lower.contains("youtu.be") else { return nil }
+        let patterns = [
+            #"(?:v=)([A-Za-z0-9_-]{11})"#,
+            #"youtu\.be/([A-Za-z0-9_-]{11})"#,
+            #"/embed/([A-Za-z0-9_-]{11})"#,
+            #"/shorts/([A-Za-z0-9_-]{11})"#,
+            #"/live/([A-Za-z0-9_-]{11})"#
+        ]
+        for pattern in patterns {
+            if let regex = try? NSRegularExpression(pattern: pattern),
+               let match = regex.firstMatch(in: urlString, range: NSRange(urlString.startIndex..., in: urlString)),
+               let range = Range(match.range(at: 1), in: urlString) {
+                return String(urlString[range])
+            }
+        }
+        return nil
+    }
+
+    public static func looksLikeYouTubeInput(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("@") { return true }
+        let lower = trimmed.lowercased()
+        if lower.contains("youtube.com") || lower.contains("youtu.be") { return true }
+        if trimmed.hasPrefix("UC") && trimmed.count == 24 { return true }
+        return false
+    }
+
+    public static func thumbnailURL(videoID: String) -> URL? {
+        URL(string: "https://i.ytimg.com/vi/\(videoID)/hqdefault.jpg")
+    }
+}
+
+extension RSSEntry {
+    public var youtubeVideoID: String? {
+        YouTubeURLParser.extractVideoID(from: url)
+    }
+
+    public var isYouTubeVideo: Bool {
+        youtubeVideoID != nil
+    }
+}
+
+// MARK: - Watch Queries / Semantic Alerts (Feature 7)
+
+public enum WatchSensitivity: String, Codable, CaseIterable, Identifiable, Sendable {
+    case strict
+    case balanced
+    case broad
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .strict: "Strict"
+        case .balanced: "Balanced"
+        case .broad: "Broad"
+        }
+    }
+}
+
+public struct WatchQuery: Codable, Identifiable, Hashable, Sendable {
+    public let id: Int
+    public let queryText: String
+    public var sensitivity: WatchSensitivity
+    public var includeWeb: Bool
+    public var muted: Bool
+    public let thresholdOffset: Double
+    public let createdAt: String
+    public let lastCheckedAt: String?
+    public let hitCount: Int
+    public let unreadCount: Int
+
+    public init(
+        id: Int,
+        queryText: String,
+        sensitivity: WatchSensitivity = .balanced,
+        includeWeb: Bool = false,
+        muted: Bool = false,
+        thresholdOffset: Double = 0,
+        createdAt: String = "",
+        lastCheckedAt: String? = nil,
+        hitCount: Int = 0,
+        unreadCount: Int = 0
+    ) {
+        self.id = id
+        self.queryText = queryText
+        self.sensitivity = sensitivity
+        self.includeWeb = includeWeb
+        self.muted = muted
+        self.thresholdOffset = thresholdOffset
+        self.createdAt = createdAt
+        self.lastCheckedAt = lastCheckedAt
+        self.hitCount = hitCount
+        self.unreadCount = unreadCount
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case queryText = "query_text"
+        case sensitivity
+        case includeWeb = "include_web"
+        case muted
+        case thresholdOffset = "threshold_offset"
+        case createdAt = "created_at"
+        case lastCheckedAt = "last_checked_at"
+        case hitCount = "hit_count"
+        case unreadCount = "unread_count"
+    }
+}
+
+public struct WatchHit: Codable, Identifiable, Hashable, Sendable {
+    public let id: Int
+    public let queryId: Int
+    public let articleId: Int?
+    public let articleTitle: String
+    public let articleURL: String
+    public let sourceTitle: String
+    public let reasonOneLine: String
+    public let confidence: Double
+    public var isRead: Bool
+    public var feedback: String
+    public let createdAt: String
+
+    public init(
+        id: Int,
+        queryId: Int,
+        articleId: Int? = nil,
+        articleTitle: String,
+        articleURL: String,
+        sourceTitle: String,
+        reasonOneLine: String,
+        confidence: Double = 0.8,
+        isRead: Bool = false,
+        feedback: String = "",
+        createdAt: String = ""
+    ) {
+        self.id = id
+        self.queryId = queryId
+        self.articleId = articleId
+        self.articleTitle = articleTitle
+        self.articleURL = articleURL
+        self.sourceTitle = sourceTitle
+        self.reasonOneLine = reasonOneLine
+        self.confidence = confidence
+        self.isRead = isRead
+        self.feedback = feedback
+        self.createdAt = createdAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case queryId = "query_id"
+        case articleId = "article_id"
+        case articleTitle = "article_title"
+        case articleURL = "article_url"
+        case sourceTitle = "source_title"
+        case reasonOneLine = "reason_one_line"
+        case confidence
+        case isRead = "is_read"
+        case feedback
+        case createdAt = "created_at"
+    }
+}
+
+// MARK: - Unified Bundle
+
+public struct IntelligenceBundle: Codable, Sendable {
+    public var clusters: [StoryCluster]
+    public var triageScores: [TriagePrediction]
+    public var youtubeSummaries: [YouTubeSummary]
+    public var followedStories: [FollowedStory]
+    public var unreadStoryUpdates: Int
+    public var watchQueries: [WatchQuery]
+    public var watchHits: [WatchHit]
+    public var unreadWatchHits: Int
+    public var lastIndexedAt: String
+
+    public init(
+        clusters: [StoryCluster] = [],
+        triageScores: [TriagePrediction] = [],
+        youtubeSummaries: [YouTubeSummary] = [],
+        followedStories: [FollowedStory] = [],
+        unreadStoryUpdates: Int = 0,
+        watchQueries: [WatchQuery] = [],
+        watchHits: [WatchHit] = [],
+        unreadWatchHits: Int = 0,
+        lastIndexedAt: String = ""
+    ) {
+        self.clusters = clusters
+        self.triageScores = triageScores
+        self.youtubeSummaries = youtubeSummaries
+        self.followedStories = followedStories
+        self.unreadStoryUpdates = unreadStoryUpdates
+        self.watchQueries = watchQueries
+        self.watchHits = watchHits
+        self.unreadWatchHits = unreadWatchHits
+        self.lastIndexedAt = lastIndexedAt
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case clusters
+        case triageScores = "triage_scores"
+        case youtubeSummaries = "youtube_summaries"
+        case followedStories = "followed_stories"
+        case unreadStoryUpdates = "unread_story_updates"
+        case watchQueries = "watch_queries"
+        case watchHits = "watch_hits"
+        case unreadWatchHits = "unread_watch_hits"
+        case lastIndexedAt = "last_indexed_at"
+    }
+}
+
+public struct AIHealthStatus: Codable, Sendable {
+    public let status: String
+    public let llmModel: String
+    public let embedModel: String
+    public let lastIndexedAt: String
+    public let articlesIndexed: Int
+
+    enum CodingKeys: String, CodingKey {
+        case status
+        case llmModel = "llm_model"
+        case embedModel = "embed_model"
+        case lastIndexedAt = "last_indexed_at"
+        case articlesIndexed = "articles_indexed"
+    }
+}

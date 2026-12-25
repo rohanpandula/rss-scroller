@@ -1,0 +1,116 @@
+import FeedlyClassicCore
+import SwiftUI
+
+@main
+struct FeedlyClassicApp: App {
+    @State private var store = FeedlyStore()
+    @Environment(\.colorScheme) private var systemScheme
+
+    var body: some Scene {
+        #if os(macOS)
+        WindowGroup {
+            rootContent
+                .frame(minWidth: 860, minHeight: 580)
+        }
+        .defaultSize(width: 1280, height: 840)
+        .commands {
+            CommandMenu("Feeds") {
+                Button("Add Feed…") { store.isShowingAddFeed = true }
+                    .keyboardShortcut("n", modifiers: .command)
+                Button("Refresh All Feeds") { Task { await store.syncAll(triggerServerRefresh: true) } }
+                    .keyboardShortcut("r", modifiers: .command)
+                Button("Organize & OPML…") { store.isShowingOrganize = true }
+                    .keyboardShortcut("o", modifiers: [.command, .shift])
+                Divider()
+                Button("Triage Mode") { store.isShowingTriage = true }
+                    .keyboardShortcut("t", modifiers: .command)
+                Button("Following") { store.isShowingFollowing = true }
+                    .keyboardShortcut("f", modifiers: [.command, .shift])
+                Button("Alerts") { store.isShowingAlerts = true }
+                    .keyboardShortcut("a", modifiers: [.command, .shift])
+            }
+            CommandMenu("View") {
+                Button("Title-Only") { store.preferences.defaultView = .titleOnly }
+                    .keyboardShortcut("1", modifiers: .command)
+                Button("Magazine") { store.preferences.defaultView = .magazine }
+                    .keyboardShortcut("2", modifiers: .command)
+                Button("Cards") { store.preferences.defaultView = .cards }
+                    .keyboardShortcut("3", modifiers: .command)
+                Button("Full Articles") { store.preferences.defaultView = .fullArticles }
+                    .keyboardShortcut("4", modifiers: .command)
+                Divider()
+                Button("Search Stream") { store.isSearchActive.toggle() }
+                    .keyboardShortcut("f", modifiers: .command)
+                Toggle("Dedupe Across Feeds", isOn: Binding(
+                    get: { store.preferences.dedupeEnabled },
+                    set: { store.preferences.dedupeEnabled = $0 }
+                ))
+            }
+            CommandMenu("Story") {
+                Button("Next Story") { stepStory(by: 1) }
+                    .keyboardShortcut("j", modifiers: [])
+                Button("Previous Story") { stepStory(by: -1) }
+                    .keyboardShortcut("k", modifiers: [])
+                Button("Toggle Read / Unread") {
+                    if let id = store.activeReaderEntryID { store.toggleReadStatus(for: id) }
+                }
+                .keyboardShortcut("m", modifiers: [])
+                Button("Save for Later") {
+                    if let id = store.activeReaderEntryID { store.toggleBookmark(for: id) }
+                }
+                .keyboardShortcut("s", modifiers: [])
+                Divider()
+                Button("Mark All Read") { store.markAllAsRead() }
+                    .keyboardShortcut("r", modifiers: [.command, .shift])
+            }
+        }
+
+        Settings {
+            let palette = ClassicPalette.resolve(mode: store.preferences.themeMode, systemScheme: systemScheme)
+            SettingsView()
+                .environment(store)
+                .environment(\.classicPalette, palette)
+                .frame(minWidth: 520, minHeight: 540)
+        }
+        #else
+        WindowGroup {
+            rootContent
+        }
+        #endif
+    }
+
+    private var rootContent: some View {
+        let palette = ClassicPalette.resolve(mode: store.preferences.themeMode, systemScheme: systemScheme)
+        return DuoAdaptiveLayoutReader { _ in
+            ClassicRootShellView()
+        }
+        .environment(store)
+        .environment(\.classicPalette, palette)
+        .preferredColorScheme(preferredColorScheme)
+        .tint(palette.accent)
+        .task {
+            await store.bootstrap()
+        }
+    }
+
+    private func stepStory(by delta: Int) {
+        let list = store.collapsedEntries(from: store.entries)
+        guard !list.isEmpty else { return }
+        if let id = store.activeReaderEntryID, let idx = list.firstIndex(where: { $0.id == id }) {
+            let next = idx + delta
+            if list.indices.contains(next) {
+                store.openArticle(list[next], within: list)
+            }
+        } else if let first = list.first {
+            store.openArticle(first, within: list)
+        }
+    }
+
+    private var preferredColorScheme: ColorScheme? {
+        switch store.preferences.themeMode {
+        case .light: .light
+        case .dark, .oledBlack: .dark
+        case .system: nil
+        }
+    }
+}
