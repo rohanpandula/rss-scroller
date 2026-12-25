@@ -12,6 +12,7 @@ from app.triage import compute_triage_scores
 from app.youtube import extract_video_id, is_youtube_short_url, parse_json3_captions
 from app.discovery import _exa_results_to_candidates
 from app.exa_client import exa_find_similar, exa_get_contents, exa_search
+from app.x_feed import chunk_handle_queries, expand_tweet_urls, render_x_rss
 from app.main import build_deep_link_url
 from app.notify import build_deep_link_buttons
 
@@ -145,6 +146,26 @@ def test_exa_disabled_and_candidate_conversion():
     assert len(cands) == 2
     assert cands[0]["site_url"] == "https://example.com"
     assert cands[1]["site_url"] == "https://other.blog"
+
+
+def test_x_feed_helpers():
+    queries = chunk_handle_queries(["karpathy", "sama", "simonw", "swyx", "AnthropicAI", "OpenAI", "GoogleDeepMind", "huggingface"], max_len=110)
+    assert len(queries) >= 2
+    assert all(q.endswith(") -is:retweet -is:reply lang:en") for q in queries)
+    text, links = expand_tweet_urls(
+        {
+            "text": "New paper https://t.co/abc123",
+            "entities": {"urls": [{"url": "https://t.co/abc123", "expanded_url": "https://arxiv.org/abs/1234.5678"}]},
+        }
+    )
+    assert "https://arxiv.org/abs/1234.5678" in text
+    assert links == ["https://arxiv.org/abs/1234.5678"]
+    xml = render_x_rss(
+        [{"id": "1", "title": "A & B <test>", "link": "https://x.com/a/status/1", "author": "@a", "description": "desc", "content_html": "<p>Hi]]>bye</p>"}],
+        self_url="https://example.com/x/feed.xml",
+    )
+    assert "A &amp; B &lt;test&gt;" in xml
+    assert "]]]]><![CDATA[>" in xml
 
 
 def test_chunked_youtube_transcript_retrieval():

@@ -18,6 +18,7 @@ from .notify import send_telegram_alert
 from .storage import IntelligenceStore
 from .triage import compute_triage_scores
 from .watch import evaluate_watch_queries
+from .x_feed import build_trending_x_items
 from .youtube import extract_video_id, get_or_build_youtube_summary, is_youtube_short_url
 
 logger = logging.getLogger("rss-scroller-ai.sync")
@@ -167,6 +168,12 @@ async def run_sync_cycle(
 
     new_story_updates = await check_followed_stories(store, llm, exa_api_key=settings.exa_api_key) if run_slow_checks else []
     new_watch_hits = await evaluate_watch_queries(store, llm, exa_api_key=settings.exa_api_key) if run_slow_checks else []
+
+    if run_slow_checks and settings.x_bearer_token:
+        try:
+            await build_trending_x_items(settings, store, llm, force=False)
+        except Exception as exc:
+            logger.warning("X feed refresh failed: %s", type(exc).__name__)
 
     # Send Telegram alerts with deep-links (capped at 5 per cycle)
     telegram_sent = 0

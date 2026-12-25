@@ -36,6 +36,12 @@ class Settings:
     public_base_url: str = ""
     # Optional Exa semantic web search / discovery / contents API
     exa_api_key: str = ""
+    # Optional X API v2 Trending AI feed
+    x_bearer_token: str = ""
+    x_list_id: str = ""
+    x_follow_username: str = ""
+    x_handles: str = ""
+    x_refresh_minutes: int = 60
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -68,4 +74,9 @@ class Settings:
             telegram_chat_id=os.getenv("TELEGRAM_CHAT_ID", "").strip(),
             public_base_url=os.getenv("PUBLIC_BASE_URL", "").rstrip("/"),
             exa_api_key=os.getenv("EXA_API_KEY", "").strip(),
+            x_bearer_token=os.getenv("X_API_BEARER_TOKEN", "").strip(),
+            x_list_id=os.getenv("X_LIST_ID", "").strip(),
+            x_follow_username=os.getenv("X_FOLLOW_USERNAME", "").strip().lstrip("@"),
+            x_handles=os.getenv("X_HANDLES", "").strip(),
+            x_refresh_minutes=max(15, int(os.getenv("X_REFRESH_MINUTES", "60"))),
         )

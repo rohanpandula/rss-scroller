@@ -8,7 +8,7 @@ from typing import Any
 from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel, Field
 
 from .ask import ask_article
@@ -23,6 +23,7 @@ from .storage import IntelligenceStore
 from .sync_worker import background_sync_loop, html_to_plain_text, run_sync_cycle
 from .triage import compute_triage_scores
 from .watch import create_query, evaluate_watch_queries, list_watch_queries
+from .x_feed import build_trending_x_items, get_x_config, load_cached_x_items, render_x_rss, save_x_config
 from .youtube import extract_video_id, get_or_build_youtube_summary, resolve_youtube_channel
 
 settings = Settings.from_env()
@@ -42,7 +43,7 @@ async def lifespan(_: FastAPI):
         pass
 
 
-app = FastAPI(title="RSS Scroller Intelligence API", version="1.3.0", lifespan=lifespan)
+app = FastAPI(title="RSS Scroller Intelligence API", version="1.4.0", lifespan=lifespan)
 
 ALLOWED_OPEN_ACTIONS = {"ask", "article", "story", "watch", "subscribe"}
 ALLOWED_OPEN_PARAMS = {"entry_id", "q", "url", "story_id", "query_id"}
@@ -120,6 +121,7 @@ async def health() -> dict[str, Any]:
         "last_chat_backend": llm.last_chat_backend,
         "last_embed_backend": llm.last_embed_backend,
         "exa_enabled": bool(settings.exa_api_key),
+        "x_enabled": bool(settings.x_bearer_token),
         "last_indexed_at": store.get_meta("last_indexed_at", ""),
         "articles_indexed": len(store.get_articles(limit=5000)),
     }
@@ -403,6 +405,31 @@ async def test_notification() -> dict[str, Any]:
         ask_prompt="Summarize the key points in 3 bullets.",
     )
     return {"sent": sent, "entry_id": entry_id}
+
+
+# Trending AI on X RSS feed
+@app.get("/x/feed.xml")
+async def x_feed_xml() -> Response:
+    items, _ = load_cached_x_items(store)
+    self_url = f"{settings.public_base_url}/x/feed.xml" if settings.public_base_url else ""
+    xml = render_x_rss(items, self_url=self_url)
+    return Response(content=xml, media_type="application/rss+xml; charset=utf-8")
+
+
+@app.post("/api/v1/x/refresh", dependencies=[Depends(require_token)])
+async def x_refresh() -> dict[str, Any]:
+    return await build_trending_x_items(settings, store, llm, force=True)
+
+
+@app.get("/api/v1/x/config", dependencies=[Depends(require_token)])
+async def x_get_config() -> dict[str, Any]:
+    return get_x_config(settings, store)
+
+
+@app.put("/api/v1/x/config", dependencies=[Depends(require_token)])
+async def x_put_config(payload: dict[str, Any]) -> dict[str, Any]:
+    save_x_config(store, payload)
+    return get_x_config(settings, store)
 
 
 # Feature 7: Watch queries
