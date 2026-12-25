@@ -1,0 +1,167 @@
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+import time
+from typing import Any
+
+import httpx
+from bs4 import BeautifulSoup
+
+from .config import Settings
+from .dedupe import compute_clusters
+from .following import check_followed_stories
+from .llm import LLMClient
+from .storage import IntelligenceStore
+from .triage import compute_triage_scores
+from .watch import evaluate_watch_queries
+from .youtube import extract_video_id, get_or_build_youtube_summary
+
+logger = logging.getLogger("rss-scroller-ai.sync")
+
+
+def html_to_plain_text(html: str) -> str:
+    if not html:
+        return ""
+    soup = BeautifulSoup(html, "lxml")
+    for tag in soup(["script", "style", "noscript", "svg"]):
+        tag.decompose()
+    text = soup.get_text(" ", strip=True)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def extract_hero_image(html: str, enclosures: list[dict[str, Any]] | None = None) -> str:
+    for enc in enclosures or []:
+        mime = str(enc.get("mime_type") or "").lower()
+        url = str(enc.get("url") or "")
+        if mime.startswith("image/") and url.startswith(("http://", "https://")):
+            return url
+    if not html:
+        return ""
+    soup = BeautifulSoup(html, "lxml")
+    for img in soup.find_all("img"):
+        src = str(img.get("src") or img.get("data-src") or "")
+        if src.startswith(("http://", "https://")) and not any(
+            bad in src.lower() for bad in ("feedburner", "pixel", "1x1", "doubleclick", "gravatar")
+        ):
+            return src
+    return ""
+
+
+def normalize_miniflux_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    content_html = str(entry.get("content") or "")
+    url = str(entry.get("url") or "")
+    feed_obj = entry.get("feed") or {}
+    cat_obj = feed_obj.get("category") or {}
+    vid = extract_video_id(url)
+    is_yt = vid is not None and ("youtube.com" in url.lower() or "youtu.be" in url.lower())
+    hero = f"https://i.ytimg.com/vi/{vid}/hqdefault.jpg" if is_yt and vid else extract_hero_image(content_html, entry.get("enclosures"))
+    return {
+        "id": int(entry["id"]),
+        "source_provider": "miniflux",
+        "feed_id": int(entry.get("feed_id") or feed_obj.get("id") or 0),
+        "feed_title": str(feed_obj.get("title") or ""),
+        "category_title": str(cat_obj.get("title") or ""),
+        "title": str(entry.get("title") or ""),
+        "url": url,
+        "author": str(entry.get("author") or ""),
+        "content_html": content_html,
+        "plain_text": html_to_plain_text(content_html),
+        "published_at": str(entry.get("published_at") or ""),
+        "status": str(entry.get("status") or "unread"),
+        "starred": bool(entry.get("starred")),
+        "reading_time": int(entry.get("reading_time") or 1),
+        "hero_image_url": hero,
+        "is_youtube": is_yt,
+        "youtube_video_id": vid or "",
+    }
+
+
+async def run_sync_cycle(
+    settings: Settings,
+    store: IntelligenceStore,
+    llm: LLMClient,
+    *,
+    pull_miniflux: bool = True,
+    run_slow_checks: bool = True,
+) -> dict[str, Any]:
+    started = time.time()
+    pulled = 0
+
+    if pull_miniflux and settings.miniflux_url and settings.miniflux_api_key:
+        try:
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                resp = await client.get(
+                    f"{settings.miniflux_url}/v1/entries",
+                    params={"order": "published_at", "direction": "desc", "limit": 250},
+                    headers={"X-Auth-Token": settings.miniflux_api_key},
+                )
+                resp.raise_for_status()
+                entries = resp.json().get("entries") or []
+                normalized = [normalize_miniflux_entry(e) for e in entries]
+                store.upsert_articles(normalized)
+                pulled = len(normalized)
+        except Exception as exc:
+            logger.warning("Miniflux pull failed: %s", exc)
+
+    # Embed any articles missing vectors (or embedded with a different model)
+    missing = store.get_articles_missing_embeddings(limit=250, model=llm.embed_model)
+    embedded_count = 0
+    if missing:
+        texts = [f"{a['title']}. {(a.get('plain_text') or '')[:1400]}" for a in missing]
+        vecs = await llm.embed_texts(texts, batch_size=32)
+        store.save_embeddings([(int(a["id"]), v, llm.embed_model) for a, v in zip(missing, vecs)])
+        embedded_count = len(vecs)
+
+    # Compute dedupe clusters + triage scores
+    clusters = await compute_clusters(store, llm, max_articles=400, compute_divergence=run_slow_checks)
+    triage = compute_triage_scores(store)
+
+    # Enrich recent YouTube entries missing summaries (max 5 per pass with polite spacing)
+    yt_built = 0
+    if run_slow_checks:
+        for a in store.get_articles(limit=120):
+            if a.get("is_youtube") and a.get("youtube_video_id") and yt_built < 5:
+                vid = str(a["youtube_video_id"])
+                if not store.get_youtube_cache(vid):
+                    if yt_built > 0:
+                        await asyncio.sleep(1.5)
+                    await get_or_build_youtube_summary(
+                        store,
+                        llm,
+                        vid,
+                        title=a["title"],
+                        channel_title=a["feed_title"],
+                        fallback_description=a.get("plain_text") or "",
+                    )
+                    yt_built += 1
+
+    new_story_updates = await check_followed_stories(store, llm) if run_slow_checks else []
+    new_watch_hits = await evaluate_watch_queries(store, llm) if run_slow_checks else []
+
+    store.set_meta("last_indexed_at", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+    elapsed = round(time.time() - started, 2)
+    return {
+        "pulled": pulled,
+        "embedded": embedded_count,
+        "clusters": len(clusters),
+        "triage_scored": len(triage),
+        "youtube_summarized": yt_built,
+        "new_story_updates": len(new_story_updates),
+        "new_watch_hits": len(new_watch_hits),
+        "elapsed_seconds": elapsed,
+    }
+
+
+async def background_sync_loop(settings: Settings, store: IntelligenceStore, llm: LLMClient) -> None:
+    await asyncio.sleep(2.0)
+    while True:
+        try:
+            summary = await run_sync_cycle(settings, store, llm, pull_miniflux=True, run_slow_checks=True)
+            logger.info("Sync cycle done: %s", summary)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.exception("Sync loop error: %s", exc)
+        await asyncio.sleep(settings.sync_interval_seconds)

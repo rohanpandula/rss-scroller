@@ -4,7 +4,7 @@
 
 ## Start the server
 
-RSS Scroller works standalone in Demo Mode or against Feedly / Inoreader, and pairs best with the bundled self-hosted **Miniflux + `feedly-ai`** stack in `server/`.
+RSS Scroller works standalone in Demo Mode or against Feedly / Inoreader, and pairs best with the bundled self-hosted **Miniflux + `rss-scroller-ai`** stack in `server/`.
 
 ### Prerequisites
 - Docker with Compose v2
@@ -16,12 +16,12 @@ ollama pull qwen3.5:9b
 ollama pull nomic-embed-text
 ```
 
-### Boot Miniflux + `feedly-ai`
+### Boot Miniflux + `rss-scroller-ai`
 
 ```sh
 cd server
 cp .env.example .env
-# Generate random secrets for POSTGRES_PASSWORD, MINIFLUX_ADMIN_PASSWORD, FEEDLY_AI_TOKEN:
+# Generate random secrets for POSTGRES_PASSWORD, MINIFLUX_ADMIN_PASSWORD, RSS_SCROLLER_AI_TOKEN:
 # openssl rand -hex 24
 docker compose up -d --build
 ```
@@ -31,12 +31,12 @@ docker compose up -d --build
 3. Restart the AI sidecar so it begins indexing:
 
 ```sh
-docker compose up -d feedly-ai
+docker compose up -d rss-scroller-ai
 ```
 
 ### Privacy & networking
 - `miniflux-db` runs on an `internal: true` Docker bridge with zero egress and zero host ports.
-- `miniflux` and `feedly-ai` bind to `127.0.0.1` by default. Never expose them directly to the public internet without HTTPS and authentication (Tailscale, WireGuard, or a reverse proxy).
+- `miniflux` and `rss-scroller-ai` bind to `127.0.0.1` by default. Never expose them directly to the public internet without HTTPS and authentication (Tailscale, WireGuard, or a reverse proxy).
 - Secrets stay in `.env`, `Config/Local.xcconfig`, and the Apple Keychain — never commit them to Git.
 
 ## iPhone, iPhone Duo, iPad and Mac
@@ -80,8 +80,8 @@ Or open `RSSScroller.xcodeproj` in Xcode, pick **Any iOS Device (arm64)** (or **
 xcodegen generate
 
 # Pure Swift 6 core package tests (parser, clients, pagination, Duo/iPad/macOS layout metrics, cache)
-cd Packages/FeedlyClassicCore && swift test
+cd Packages/RSSScrollerCore && swift test
 
 # Python intelligence sidecar tests
-cd server/feedly-ai && python3 -m pytest -q
+cd server/rss-scroller-ai && python3 -m pytest -q
 ```

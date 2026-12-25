@@ -1,7 +1,7 @@
 # RSS Scroller — Design Notes
 
 ## Visual theme
-Fast, calm, high-density reading modeled on pre-redesign Feedly Classic. Chrome fades behind headlines and photography. Zero promotional banners, zero floating chat bubbles, zero purple AI sparkles.
+Fast, calm, high-density reading. Chrome fades behind headlines and photography. Zero promotional banners, zero floating chat bubbles, zero purple AI sparkles.
 
 ## Color roles
 One green accent across all themes; three crisp opaque reading canvases:

@@ -1,0 +1,343 @@
+import RSSScrollerCore
+import SwiftUI
+
+struct ArticleDetailView: View {
+    let entry: RSSEntry
+    let onTapContent: () -> Void
+    var onAskPassage: ((String) -> Void)? = nil
+
+    @Environment(ScrollerStore.self) private var store
+    @Environment(\.classicPalette) private var palette
+    @State private var lightboxURL: URL?
+    @State private var browserURL: URL?
+    @State private var didAttemptAutoFetch = false
+    @State private var didLogFinish = false
+    @State private var openedAt: Date = Date()
+
+    private var currentEntry: RSSEntry {
+        store.allCachedEntriesByID[entry.id] ?? entry
+    }
+
+    private var blocks: [ArticleBlock] {
+        HTMLContentParser.parseArticleBlocks(
+            html: currentEntry.content,
+            baseURL: URL(string: currentEntry.url)
+        )
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                headerSection
+
+                if let hero = currentEntry.heroImageURL,
+                   !blocks.contains(where: { if case .image(_, let u, _) = $0 { return u == hero }; return false }) {
+                    CachedAsyncImage(url: hero, contentMode: .fit, cornerRadius: 10)
+                        .frame(maxWidth: .infinity)
+                        .onTapGesture { lightboxURL = hero }
+                }
+
+                if blocks.isEmpty {
+                    Text(currentEntry.snippet.isEmpty ? "Tap Fetch Full Article or Visit Website to read this story." : currentEntry.snippet)
+                        .font(ClassicTypography.readerFont(family: store.preferences.fontFamily, size: store.preferences.fontSize))
+                        .foregroundStyle(palette.snippet)
+                        .lineSpacing(store.preferences.lineSpacing.lineSpacingPoints)
+                } else {
+                    ForEach(blocks) { block in
+                        ArticleBlockView(block: block, onImageTap: { url in
+                            lightboxURL = url
+                        })
+                        .contextMenu {
+                            if let snippet = blockPlainText(block), !snippet.isEmpty, let onAskPassage {
+                                Button {
+                                    onAskPassage(snippet)
+                                } label: {
+                                    Label("Ask About This Passage", systemImage: "text.magnifyingglass")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                actionFooter
+                    .onAppear {
+                        if !didLogFinish {
+                            didLogFinish = true
+                            store.recordBehavior(entryId: entry.id, eventType: .finish)
+                        }
+                    }
+            }
+            .frame(maxWidth: 720, alignment: .leading)
+            .padding(.horizontal, 20)
+            .padding(.top, 56)
+            .padding(.bottom, 86)
+            .frame(maxWidth: .infinity)
+            .contentShape(Rectangle())
+            .onTapGesture(perform: onTapContent)
+        }
+        .background(palette.background)
+        .sheet(item: Binding(
+            get: { browserURL.map(IdentifiableURL.init(url:)) },
+            set: { browserURL = $0?.url }
+        )) { wrapped in
+            SafariView(url: wrapped.url, entersReaderIfAvailable: store.preferences.safariReaderMode, accentColor: palette.accent)
+                .ignoresSafeArea()
+        }
+        .platformFullScreenOrSheet(item: Binding(
+            get: { lightboxURL.map(IdentifiableURL.init(url:)) },
+            set: { lightboxURL = $0?.url }
+        )) { wrapped in
+            ImageLightboxView(url: wrapped.url)
+        }
+        .task(id: entry.id) {
+            openedAt = Date()
+            guard !didAttemptAutoFetch,
+                  store.preferences.autoFetchFullTextWhenShort,
+                  currentEntry.snippet.count < 280 else { return }
+            didAttemptAutoFetch = true
+            _ = await store.fetchFullContent(for: entry.id)
+        }
+        .onDisappear {
+            let dwell = Date().timeIntervalSince(openedAt)
+            if dwell >= 15 {
+                store.recordBehavior(entryId: entry.id, eventType: .dwell, value: min(dwell, 300))
+            }
+        }
+    }
+
+    private func blockPlainText(_ block: ArticleBlock) -> String? {
+        switch block {
+        case .heading(_, _, let text), .blockquote(_, let text): return text
+        case .paragraph(_, let runs), .listItem(_, _, _, let runs):
+            return runs.map {
+                switch $0 {
+                case .plain(let s), .bold(let s), .italic(let s), .code(let s): s
+                case .link(let t, _): t
+                }
+            }.joined()
+        default: return nil
+        }
+    }
+
+    private var headerSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 7) {
+                FeedFaviconView(feedId: currentEntry.feedId, fallbackTitle: currentEntry.sourceTitle, size: 17)
+                Text(currentEntry.sourceTitle.uppercased())
+                    .font(.system(size: 11.5, weight: .bold))
+                    .tracking(0.6)
+                    .foregroundStyle(palette.accent)
+                Spacer()
+                if currentEntry.starred {
+                    Image(systemName: "bookmark.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.accent)
+                }
+            }
+
+            Text(currentEntry.title)
+                .font(ClassicTypography.readerFont(family: store.preferences.fontFamily, size: min(30, store.preferences.fontSize + 9), weight: .bold))
+                .foregroundStyle(palette.titleUnread)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 6) {
+                if !currentEntry.author.isEmpty {
+                    Text(currentEntry.author)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(palette.snippet)
+                    Text("·").foregroundStyle(palette.metadata)
+                }
+                Text(formattedDate(currentEntry.publishedAt))
+                    .font(.system(size: 13))
+                    .foregroundStyle(palette.metadata)
+                Text("·").foregroundStyle(palette.metadata)
+                Text("\(currentEntry.effectiveReadingTimeMinutes) min read")
+                    .font(.system(size: 13))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.metadata)
+            }
+
+            Rectangle()
+                .fill(palette.hairline)
+                .frame(height: 0.75)
+                .padding(.top, 4)
+        }
+    }
+
+    private var actionFooter: some View {
+        VStack(spacing: 12) {
+            Rectangle()
+                .fill(palette.hairline)
+                .frame(height: 0.75)
+                .padding(.top, 8)
+
+            if let url = URL(string: currentEntry.url) {
+                Button {
+                    browserURL = url
+                } label: {
+                    HStack(spacing: 8) {
+                        Text("VISIT WEBSITE")
+                            .font(.system(size: 13.5, weight: .bold))
+                            .tracking(0.9)
+                        Image(systemName: "arrow.up.right")
+                            .font(.system(size: 12.5, weight: .bold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .background(palette.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+            }
+
+            if !currentEntry.commentsURL.isEmpty, let commentsURL = URL(string: currentEntry.commentsURL) {
+                Button {
+                    browserURL = commentsURL
+                } label: {
+                    Label("Open Comments", systemImage: "bubble.left.and.bubble.right")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(palette.snippet)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(palette.hairline, lineWidth: 1)
+                        }
+                }
+            }
+        }
+        .padding(.top, 10)
+    }
+
+    private func formattedDate(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return formatter.string(from: date)
+    }
+}
+
+struct ArticleBlockView: View {
+    let block: ArticleBlock
+    let onImageTap: ((URL) -> Void)?
+
+    @Environment(ScrollerStore.self) private var store
+    @Environment(\.classicPalette) private var palette
+
+    var body: some View {
+        let family = store.preferences.fontFamily
+        let baseSize = store.preferences.fontSize
+        let lineSpacing = store.preferences.lineSpacing.lineSpacingPoints
+
+        switch block {
+        case .heading(_, let level, let text):
+            Text(text)
+                .font(ClassicTypography.readerFont(
+                    family: family,
+                    size: level <= 2 ? baseSize + 5 : baseSize + 2.5,
+                    weight: .bold
+                ))
+                .foregroundStyle(palette.titleUnread)
+                .padding(.top, 6)
+                .fixedSize(horizontal: false, vertical: true)
+
+        case .paragraph(_, let runs):
+            Text(attributed(from: runs, family: family, size: baseSize))
+                .lineSpacing(lineSpacing)
+                .foregroundStyle(palette.titleUnread.opacity(palette.isDark ? 0.92 : 0.95))
+                .tint(palette.accent)
+                .fixedSize(horizontal: false, vertical: true)
+
+        case .blockquote(_, let text):
+            HStack(alignment: .top, spacing: 12) {
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(palette.accent)
+                    .frame(width: 3)
+                Text(text)
+                    .font(ClassicTypography.readerFont(family: family, size: max(14, baseSize - 0.5), italic: true))
+                    .foregroundStyle(palette.snippet)
+                    .lineSpacing(lineSpacing)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 4)
+
+        case .listItem(_, let ordered, let index, let runs):
+            HStack(alignment: .firstTextBaseline, spacing: 9) {
+                Text(ordered ? "\(index)." : "•")
+                    .font(.system(size: baseSize, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+                    .frame(minWidth: ordered ? 20 : 12, alignment: .trailing)
+                Text(attributed(from: runs, family: family, size: baseSize))
+                    .lineSpacing(lineSpacing)
+                    .foregroundStyle(palette.titleUnread.opacity(0.93))
+                    .tint(palette.accent)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+        case .codeBlock(_, let code):
+            ScrollView(.horizontal, showsIndicators: false) {
+                Text(code)
+                    .font(.system(size: max(12.5, baseSize - 3), design: .monospaced))
+                    .foregroundStyle(palette.titleUnread)
+                    .padding(14)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .stroke(palette.hairline, lineWidth: 0.5)
+            }
+
+        case .image(_, let url, let alt):
+            VStack(alignment: .leading, spacing: 5) {
+                CachedAsyncImage(url: url, contentMode: .fit, cornerRadius: 8)
+                    .frame(maxWidth: .infinity)
+                    .onTapGesture {
+                        onImageTap?(url)
+                    }
+                if let alt, !alt.isEmpty {
+                    Text(alt)
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.metadata)
+                }
+            }
+
+        case .divider:
+            Rectangle()
+                .fill(palette.hairline)
+                .frame(height: 0.75)
+                .padding(.vertical, 8)
+        }
+    }
+
+    private func attributed(from runs: [InlineTextRun], family: ReaderFontFamily, size: Double) -> AttributedString {
+        var combined = AttributedString()
+        for run in runs {
+            switch run {
+            case .plain(let text):
+                var part = AttributedString(text)
+                part.font = ClassicTypography.readerFont(family: family, size: size)
+                combined.append(part)
+            case .bold(let text):
+                var part = AttributedString(text)
+                part.font = ClassicTypography.readerFont(family: family, size: size, weight: .bold)
+                combined.append(part)
+            case .italic(let text):
+                var part = AttributedString(text)
+                part.font = ClassicTypography.readerFont(family: family, size: size, italic: true)
+                combined.append(part)
+            case .code(let text):
+                var part = AttributedString(text)
+                part.font = .system(size: max(12.5, size - 2), design: .monospaced)
+                part.backgroundColor = palette.elevatedBackground
+                combined.append(part)
+            case .link(let text, let url):
+                var part = AttributedString(text)
+                part.font = ClassicTypography.readerFont(family: family, size: size)
+                part.link = url
+                part.underlineStyle = .single
+                combined.append(part)
+            }
+        }
+        return combined
+    }
+}

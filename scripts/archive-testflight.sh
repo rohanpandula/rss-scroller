@@ -48,7 +48,7 @@ xcodegen generate
 
 if [[ "${SKIP_TESTS:-0}" != "1" ]]; then
   echo "==> Running core unit tests..."
-  (cd Packages/FeedlyClassicCore && swift test)
+  (cd Packages/RSSScrollerCore && swift test)
 fi
 
 if [[ "$TARGET_PLATFORM" == "macos" ]]; then

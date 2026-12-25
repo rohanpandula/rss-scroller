@@ -1,0 +1,379 @@
+import RSSScrollerCore
+import SwiftUI
+
+struct StreamContainerView: View {
+    let onToggleNavigation: () -> Void
+
+    @Environment(ScrollerStore.self) private var store
+    @Environment(\.classicPalette) private var palette
+    @State private var confirmMarkAllPresented = false
+
+    private var activeViewMode: FeedViewMode {
+        store.preferences.effectiveView(for: store.currentDestination)
+    }
+
+    var body: some View {
+        @Bindable var store = store
+        VStack(spacing: 0) {
+            topHeader
+
+            if store.isSearchActive {
+                searchBar
+            }
+
+            if let errorBanner = store.errorBanner {
+                HStack(spacing: 8) {
+                    Image(systemName: "wifi.exclamationmark")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(errorBanner)
+                        .font(.system(size: 12.5))
+                        .lineLimit(1)
+                    Spacer()
+                    Button("Dismiss") { store.errorBanner = nil }
+                        .font(.system(size: 12, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(Color.red.opacity(0.88))
+            }
+
+            Divider().overlay(palette.hairline)
+
+            ZStack(alignment: .bottom) {
+                contentBody
+
+                if let undo = store.undoBanner {
+                    undoToast(undo)
+                        .padding(.bottom, 16)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .animation(.spring(response: 0.28, dampingFraction: 0.9), value: store.undoBanner?.id)
+        }
+        .background(palette.background)
+        .confirmationDialog(
+            "Mark all stories in \(store.currentDestination.title) as read?",
+            isPresented: $confirmMarkAllPresented,
+            titleVisibility: .visible
+        ) {
+            Button("Mark All as Read", role: .destructive) {
+                store.markAllAsRead()
+            }
+            Button("Cancel", role: .cancel) {}
+        }
+    }
+
+    private var topHeader: some View {
+        let unread = store.unreadCount(for: store.currentDestination)
+        return HStack(spacing: 10) {
+            Button(action: onToggleNavigation) {
+                Image(systemName: "line.3.horizontal")
+                    .font(.system(size: 18, weight: .medium))
+                    .foregroundStyle(palette.titleUnread)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Open navigation menu")
+
+            VStack(alignment: .leading, spacing: 1) {
+                Text(store.currentDestination.title)
+                    .font(.system(size: 17.5, weight: .bold))
+                    .foregroundStyle(palette.titleUnread)
+                    .lineLimit(1)
+                if unread > 0 || store.isSyncing {
+                    Text(store.isSyncing ? "Syncing feeds…" : "\(unread) \(store.currentDestination == .readLater ? "saved" : "unread")")
+                        .font(.system(size: 11, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.metadata)
+                }
+            }
+
+            Spacer()
+
+            if store.currentDestination != .readLater && !store.entries.isEmpty {
+                Button {
+                    store.isShowingTriage = true
+                } label: {
+                    Image(systemName: "rectangle.stack")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(palette.snippet)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Open triage deck")
+            }
+
+            if store.currentDestination != .readLater {
+                Menu {
+                    Button {
+                        triggerMarkAllRead()
+                    } label: {
+                        Label("Mark All as Read", systemImage: "checkmark.circle")
+                    }
+                    Button {
+                        store.markAllAsRead(olderThan: Date().addingTimeInterval(-24 * 3600))
+                    } label: {
+                        Label("Older than 1 Day", systemImage: "clock")
+                    }
+                    Button {
+                        store.markAllAsRead(olderThan: Date().addingTimeInterval(-7 * 24 * 3600))
+                    } label: {
+                        Label("Older than 1 Week", systemImage: "calendar")
+                    }
+                    Divider()
+                    Button {
+                        Task { await store.syncAll(triggerServerRefresh: true) }
+                    } label: {
+                        Label("Refresh All Feeds", systemImage: "arrow.clockwise")
+                    }
+                } label: {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(palette.snippet)
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .accessibilityLabel("Mark as read menu")
+            }
+
+            overflowMenu
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(palette.background)
+    }
+
+    private var overflowMenu: some View {
+        Menu {
+            Section("View Layout") {
+                ForEach(FeedViewMode.allCases) { mode in
+                    Button {
+                        setViewMode(mode)
+                    } label: {
+                        HStack {
+                            Label(mode.label, systemImage: mode.systemImage)
+                            if activeViewMode == mode { Image(systemName: "checkmark") }
+                        }
+                    }
+                }
+            }
+
+            Section("Reading Mode") {
+                ForEach(ScrollMode.allCases) { mode in
+                    Button {
+                        store.preferences.scrollMode = mode
+                    } label: {
+                        HStack {
+                            Text(mode.label)
+                            if store.preferences.scrollMode == mode { Image(systemName: "checkmark") }
+                        }
+                    }
+                }
+                ForEach(ViewDensity.allCases) { density in
+                    Button {
+                        store.preferences.density = density
+                    } label: {
+                        HStack {
+                            Text("\(density.label) Density")
+                            if store.preferences.density == density { Image(systemName: "checkmark") }
+                        }
+                    }
+                }
+            }
+
+            Section("Order & Filter") {
+                ForEach(SortOrder.allCases) { order in
+                    Button {
+                        store.preferences.sortOrder = order
+                        Task { await store.loadStream(resetSession: true) }
+                    } label: {
+                        HStack {
+                            Text("Sort: \(order.label)")
+                            if store.preferences.sortOrder == order { Image(systemName: "checkmark") }
+                        }
+                    }
+                }
+                Button {
+                    store.preferences.unreadOnly.toggle()
+                    Task { await store.loadStream(resetSession: true) }
+                } label: {
+                    Label(store.preferences.unreadOnly ? "Showing Unread Only" : "Showing All Articles",
+                          systemImage: store.preferences.unreadOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                }
+                Button {
+                    store.preferences.dedupeEnabled.toggle()
+                } label: {
+                    Label(store.preferences.dedupeEnabled ? "Dedupe Across Feeds: On" : "Dedupe Across Feeds: Off",
+                          systemImage: store.preferences.dedupeEnabled ? "square.stack.3d.up.fill" : "square.stack.3d.up")
+                }
+            }
+
+            if let feedId = store.currentDestination.feedId {
+                Section("This Feed") {
+                    if let feed = store.feeds.first(where: { $0.id == feedId }) {
+                        Button {
+                            store.similarFeedsTarget = feed
+                        } label: {
+                            Label("Feeds Like This", systemImage: "safari.fill")
+                        }
+                    }
+                    let isDirect = store.preferences.perFeedDirectBrowser.contains(feedId)
+                    Button {
+                        if isDirect {
+                            store.preferences.perFeedDirectBrowser.remove(feedId)
+                        } else {
+                            store.preferences.perFeedDirectBrowser.insert(feedId)
+                        }
+                    } label: {
+                        Label(isDirect ? "Use Native Reader" : "Open Website Directly", systemImage: "safari")
+                    }
+                    if store.preferences.perFeedViewOverrides[feedId] != nil {
+                        Button("Reset Feed View to Default") {
+                            store.preferences.perFeedViewOverrides.removeValue(forKey: feedId)
+                        }
+                    }
+                }
+            }
+
+            Section {
+                Button {
+                    store.isSearchActive.toggle()
+                } label: {
+                    Label(store.isSearchActive ? "Hide Search" : "Search Stream", systemImage: "magnifyingglass")
+                }
+                Button {
+                    store.isShowingAddFeed = true
+                } label: {
+                    Label("Add Feed", systemImage: "plus")
+                }
+            }
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(palette.snippet)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel("View options")
+    }
+
+    private var searchBar: some View {
+        @Bindable var store = store
+        return HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 14))
+                .foregroundStyle(palette.metadata)
+            TextField("Search \(store.currentDestination.title)…", text: $store.searchQuery)
+                .noAutocapitalization()
+                .autocorrectionDisabled()
+                .submitLabel(.search)
+                .onChange(of: store.searchQuery) { _, _ in
+                    store.scheduleSearchReload()
+                }
+            if !store.searchQuery.isEmpty {
+                Button {
+                    store.searchQuery = ""
+                    store.scheduleSearchReload()
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(palette.metadata)
+                }
+            }
+            Button("Cancel") {
+                store.searchQuery = ""
+                store.isSearchActive = false
+                Task { await store.loadStream(resetSession: true) }
+            }
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(palette.accent)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(palette.elevatedBackground)
+    }
+
+    @ViewBuilder
+    private var contentBody: some View {
+        if store.isLoadingStream && store.entries.isEmpty {
+            VStack(spacing: 12) {
+                ProgressView()
+                    .tint(palette.accent)
+                Text("Loading stories…")
+                    .font(.subheadline)
+                    .foregroundStyle(palette.metadata)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else if store.entries.isEmpty {
+            AllDoneEmptyView(
+                destination: store.currentDestination,
+                onNextUnread: { store.selectDestination($0) },
+                onShowRead: {
+                    store.preferences.unreadOnly = false
+                    Task { await store.loadStream(resetSession: true) }
+                },
+                onRefresh: {
+                    Task { await store.syncAll(triggerServerRefresh: true) }
+                }
+            )
+        } else if store.preferences.scrollMode == .pagedStack {
+            let displayEntries = store.collapsedEntries(from: store.entries)
+            PagedStackFeedView(
+                entries: displayEntries,
+                viewMode: activeViewMode,
+                density: store.preferences.density,
+                isTodayView: store.currentDestination == .today,
+                onRefresh: { await store.syncAll(triggerServerRefresh: true) },
+                onMarkAllRead: triggerMarkAllRead,
+                onOpenArticle: { entry in store.openArticle(entry, within: displayEntries) }
+            )
+        } else {
+            let displayEntries = store.collapsedEntries(from: store.entries)
+            SmoothFeedView(
+                entries: displayEntries,
+                viewMode: activeViewMode,
+                density: store.preferences.density,
+                isTodayView: store.currentDestination == .today,
+                onRefresh: { await store.syncAll(triggerServerRefresh: true) },
+                onMarkAllRead: triggerMarkAllRead,
+                onOpenArticle: { entry in store.openArticle(entry, within: displayEntries) }
+            )
+        }
+    }
+
+    private func undoToast(_ undo: UndoBannerState) -> some View {
+        HStack(spacing: 14) {
+            Text(undo.message)
+                .font(.system(size: 13.5, weight: .semibold))
+                .foregroundStyle(palette.titleUnread)
+            Spacer(minLength: 8)
+            Button("UNDO") {
+                store.performUndo()
+            }
+            .font(.system(size: 13, weight: .bold))
+            .foregroundStyle(palette.accent)
+            .frame(minHeight: 32)
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .classicGlassChrome(in: Capsule(), interactive: true)
+        .shadow(color: .black.opacity(palette.isDark ? 0.35 : 0.14), radius: 12, y: 4)
+        .padding(.horizontal, 16)
+    }
+
+    private func setViewMode(_ mode: FeedViewMode) {
+        if let feedId = store.currentDestination.feedId {
+            store.preferences.perFeedViewOverrides[feedId] = mode
+        } else {
+            store.preferences.defaultView = mode
+        }
+    }
+
+    private func triggerMarkAllRead() {
+        if store.preferences.confirmMarkAllRead {
+            confirmMarkAllPresented = true
+        } else {
+            store.markAllAsRead()
+        }
+    }
+}

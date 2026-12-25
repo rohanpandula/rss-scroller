@@ -1,0 +1,200 @@
+import asyncio
+import os
+import tempfile
+import numpy as np
+
+from app.ask import ask_article, build_transcript_chunks, select_transcript_context
+from app.config import Settings
+from app.dedupe import compute_clusters, canonical_url
+from app.llm import LLMClient, hash_embed
+from app.storage import IntelligenceStore
+from app.triage import compute_triage_scores
+from app.youtube import extract_video_id, parse_json3_captions
+
+
+class StubLLM:
+    def __init__(self):
+        self.calls = []
+
+    async def embed_texts(self, texts, batch_size=32):
+        return [hash_embed(t) for t in texts]
+
+    async def chat_json(self, system, user, max_tokens=512, temperature=0.15, tier="fast"):
+        self.calls.append(tier)
+        if "article_citations" in user:
+            return {
+                "answer": "Battery lasts 18 hours [12:00].",
+                "article_citations": [{"quote": "[12:00] Battery lasts 18 hours", "context": "battery test"}],
+                "corpus_citations": [],
+            }
+        return {"differs": True, "note": "Price differs: $99 vs $129"}
+
+    async def chat_text(self, system, user, max_tokens=600, temperature=0.2, tier="fast"):
+        self.calls.append(tier)
+        return "Summary."
+
+
+def test_canonical_url_strips_utm():
+    assert canonical_url("https://www.Example.com/post/?utm_source=rss&a=1") == "https://example.com/post?a=1"
+
+
+def test_youtube_video_id_extraction():
+    assert extract_video_id("https://www.youtube.com/watch?v=dQw4w9WgXcQ") == "dQw4w9WgXcQ"
+    assert extract_video_id("https://youtu.be/dQw4w9WgXcQ") == "dQw4w9WgXcQ"
+    assert extract_video_id("https://example.com/article") is None
+
+
+def test_parse_json3_captions():
+    payload = {
+        "events": [
+            {"tStartMs": 1000, "dDurationMs": 2500, "segs": [{"utf8": "Hello "}, {"utf8": "world\n"}]},
+            {"tStartMs": 4000, "dDurationMs": 1000, "segs": [{"utf8": "   "}]},
+            {"tStartMs": 5200, "dDurationMs": 1800, "segs": [{"utf8": "Next line"}]},
+        ]
+    }
+    segs = parse_json3_captions(payload)
+    assert segs == [
+        {"start": 1.0, "duration": 2.5, "text": "Hello world"},
+        {"start": 5.2, "duration": 1.8, "text": "Next line"},
+    ]
+
+
+def test_llm_chat_chain_order_and_cooldown():
+    s = Settings(
+        api_token="t",
+        miniflux_url="http://miniflux:8080",
+        miniflux_api_key="k",
+        ollama_url="http://ollama:11434",
+        llm_provider="ollama",
+        llm_model="qwen3.5:9b",
+        embed_model="nomic-embed-text",
+        llm_base_url="",
+        llm_api_key="",
+        sync_interval_seconds=300,
+        db_path=":memory:",
+        ai_local_url="http://ai-gateway/v1",
+        ai_local_host="ai-gateway",
+        ai_local_key="sw",
+        ai_local_model="local-model",
+        vercel_url="https://ai-gateway.vercel.sh/v1",
+        vercel_key="vkey",
+        vercel_chat_model="deepseek/deepseek-v4.1-flash",
+        mixlayer_url="https://models.mixlayer.ai/v1",
+        mixlayer_key="mkey",
+        mixlayer_fast_model="qwen/qwen3.5-4b-free",
+        mixlayer_smart_model="deepseek/deepseek-v4.1-flash",
+    )
+    client = LLMClient(s)
+    assert client.configured_chat_chain("fast") == [
+        "ai.local:local-model",
+        "mixlayer:qwen/qwen3.5-4b-free",
+        "vercel:deepseek/deepseek-v4.1-flash",
+        "mixlayer:deepseek/deepseek-v4.1-flash",
+        "ollama:qwen3.5:9b",
+    ]
+    assert client.configured_chat_chain("smart") == [
+        "ai.local:local-model",
+        "vercel:deepseek/deepseek-v4.1-flash",
+        "mixlayer:deepseek/deepseek-v4.1-flash",
+        "mixlayer:qwen/qwen3.5-4b-free",
+        "ollama:qwen3.5:9b",
+    ]
+    client._mark_failure("vercel_chat", 401)
+    assert client._is_cooled_down("vercel_chat") is True
+    assert client._is_cooled_down("ai_local") is False
+
+
+def test_chunked_youtube_transcript_retrieval():
+    segments = [
+        {"start": float(i * 60), "duration": 5.0, "text": f"Topic segment number {i} discussing camera lens."}
+        for i in range(18)
+    ]
+    segments[12]["text"] = "Battery life test lasted 18 hours of continuous video playback."
+    chunks = build_transcript_chunks(segments, window_seconds=60.0)
+    assert len(chunks) == 18
+
+    llm = StubLLM()
+    ctx = asyncio.run(select_transcript_context(llm, segments, "How long did battery life last?"))
+    assert "[0:00]" in ctx
+    assert "[12:00]" in ctx
+    assert "Battery life test" in ctx
+
+    with tempfile.TemporaryDirectory() as tmp:
+        store = IntelligenceStore(os.path.join(tmp, "test.db"))
+        store.save_youtube_cache("vid12345678", "Test Channel", 1080, "Summary", segments)
+        res = asyncio.run(ask_article(store, llm, entry_id=None, question="battery life?", video_id="vid12345678"))
+        assert "18 hours" in res["answer"]
+        assert llm.calls[-1] == "smart"
+
+
+def test_dedupe_clustering_and_split_constraint():
+    with tempfile.TemporaryDirectory() as tmp:
+        store = IntelligenceStore(os.path.join(tmp, "test.db"))
+        llm = StubLLM()
+        store.upsert_articles([
+            {
+                "id": 1, "feed_id": 10, "feed_title": "The Verge",
+                "title": "Apple Launches New M5 MacBook Air",
+                "url": "https://verge.com/m5-air",
+                "plain_text": "Detailed review " * 120,
+                "published_at": "2026-12-25T10:00:00Z", "status": "unread",
+            },
+            {
+                "id": 2, "feed_id": 20, "feed_title": "9to5Mac",
+                "title": "Apple launches new M5 MacBook Air today",
+                "url": "https://9to5mac.com/m5-air",
+                "plain_text": "Short summary text.",
+                "published_at": "2026-12-25T11:00:00Z", "status": "unread",
+            },
+            {
+                "id": 3, "feed_id": 30, "feed_title": "PetaPixel",
+                "title": "New 35mm Film Stock Review",
+                "url": "https://petapixel.com/film",
+                "plain_text": "Camera film grain notes.",
+                "published_at": "2026-12-25T12:00:00Z", "status": "unread",
+            },
+        ])
+        for aid, text in [(1, "Apple M5 MacBook Air"), (2, "Apple M5 MacBook Air"), (3, "35mm Film Stock")]:
+            store.save_embeddings([(aid, hash_embed(text), "stub")])
+
+        clusters = asyncio.run(compute_clusters(store, llm, compute_divergence=True))
+        assert len(clusters) == 1
+        assert clusters[0]["primary_article_id"] == 1
+        assert set(clusters[0]["member_ids"]) == {1, 2}
+        assert "Price differs" in clusters[0]["divergence_note"]
+
+        store.add_cluster_constraint(1, 2, "cannot_link")
+        clusters_after = asyncio.run(compute_clusters(store, llm, compute_divergence=False))
+        assert clusters_after == []
+
+
+def test_triage_learns_from_feedback_and_overrides():
+    with tempfile.TemporaryDirectory() as tmp:
+        store = IntelligenceStore(os.path.join(tmp, "test.db"))
+        store.upsert_articles([
+            {
+                "id": 1, "feed_id": 10, "feed_title": "Favorite Blog",
+                "title": "Deep Dive into Swift Concurrency",
+                "url": "https://fav.com/1", "plain_text": "Word " * 500,
+                "published_at": "2026-12-25T10:00:00Z", "status": "unread", "reading_time": 6,
+            },
+            {
+                "id": 2, "feed_id": 20, "feed_title": "Noisy Feed",
+                "title": "Random Discount Coupon Deal",
+                "url": "https://noisy.com/2", "plain_text": "Buy now.",
+                "published_at": "2026-12-25T09:00:00Z", "status": "unread", "reading_time": 1,
+            },
+        ])
+        store.save_embeddings([
+            (1, np.array([1.0, 0.0, 0.0], dtype=np.float32), "stub"),
+            (2, np.array([0.0, 1.0, 0.0], dtype=np.float32), "stub"),
+        ])
+        store.add_feedback(1, 10, "save", 1.0)
+        store.add_feedback(1, 10, "finish", 1.0)
+        store.add_feedback(2, 20, "triage_skip", 1.0)
+        store.add_feedback(2, 20, "skip", 1.0)
+
+        scores = {s["article_id"]: s for s in compute_triage_scores(store)}
+        assert scores[1]["score"] > scores[2]["score"]
+        assert scores[1]["bucket"] == "must_read"
+        assert scores[2]["bucket"] == "skip"

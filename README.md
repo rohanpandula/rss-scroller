@@ -1,6 +1,6 @@
 [![RSS Scroller — Clear 200 unread in two minutes. Keep the five that matter.](docs/rss-scroller.svg)](https://github.com/rohanpandula/rss-scroller)
 
-**RSS Scroller is a fast, dense RSS reader modeled on Feedly Classic — one SwiftUI codebase for iPhone, iPhone Duo, 11-inch iPad and Mac.** Connect Miniflux, Feedly, Inoreader or OPML, and optionally pair it with a small self-hosted intelligence service so duplicates collapse, noise drops to the bottom and every answer cites your actual feeds.
+**RSS Scroller is a fast, dense RSS reader — one SwiftUI codebase for iPhone, iPhone Duo, 11-inch iPad and Mac.** Connect Miniflux, Feedly, Inoreader or OPML, and optionally pair it with a small self-hosted intelligence service (`rss-scroller-ai`) so duplicates collapse, noise drops to the bottom and every answer cites your actual feeds.
 
 **[Try demo mode](#try-it-before-connecting-anything)** &nbsp; · &nbsp; **[Run the server](SETUP.md)** &nbsp; · &nbsp; [iPhone Duo, iPad & Mac](SETUP.md#iphone-iphone-duo-ipad-and-mac) &nbsp; · &nbsp; [Design](DESIGN.md) &nbsp; · &nbsp; [Intelligence API](API.md)
 
@@ -60,7 +60,7 @@ cp .env.example .env
 docker compose up -d --build
 ```
 
-Both services bind strictly to loopback (`127.0.0.1:8195` for Miniflux and `127.0.0.1:8196` for `feedly-ai`). PostgreSQL sits on an internal-only Docker network with zero egress or host ports. Put your own reverse proxy or VPN in front before reaching them from your phone.
+Both services bind strictly to loopback (`127.0.0.1:8195` for Miniflux and `127.0.0.1:8196` for `rss-scroller-ai`). PostgreSQL sits on an internal-only Docker network with zero egress or host ports. Put your own reverse proxy or VPN in front before reaching them from your phone. `rss-scroller-ai` supports tiered LLM routing (`ai.local` → Mixlayer / Vercel AI Gateway → Ollama) with automatic failover and a 3-tier YouTube transcript extractor (`youtube-transcript-api` → `yt-dlp` JSON3 → description).
 
 RSS Scroller is an independent project with no affiliation with Feedly, Inoreader or YouTube.
 
