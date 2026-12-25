@@ -172,4 +172,130 @@ public enum PageChunker {
         let mediaBoost = (entry.heroImageURL != nil || entry.isYouTubeVideo) ? 5.0 : 0.0
         return base + unreadBoost + mediaBoost
     }
+
+    // MARK: - Stream Organization by News Source vs Aggregated Topic
+
+    public enum StreamSectionKind: Equatable, Hashable, Sendable {
+        case aggregatedTopic(categoryId: Int, title: String)
+        case newsSource(feedId: Int, title: String)
+    }
+
+    public struct StreamSection: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let kind: StreamSectionKind
+        public let title: String
+        public let destination: StreamDestination
+        public let entries: [RSSEntry]
+        public let isTopic: Bool
+        public let leadFeedId: Int?
+
+        public init(
+            id: String,
+            kind: StreamSectionKind,
+            title: String,
+            destination: StreamDestination,
+            entries: [RSSEntry],
+            isTopic: Bool,
+            leadFeedId: Int?
+        ) {
+            self.id = id
+            self.kind = kind
+            self.title = title
+            self.destination = destination
+            self.entries = entries
+            self.isTopic = isTopic
+            self.leadFeedId = leadFeedId
+        }
+    }
+
+    public static func groupIntoSections(
+        entries: [RSSEntry],
+        feeds: [RSSFeed],
+        categories: [RSSCategory],
+        aggregatedTopicCategoryIDs: Set<Int>,
+        triageScores: [Int: TriagePrediction] = [:],
+        sortOrder: SortOrder = .latest
+    ) -> [StreamSection] {
+        guard !entries.isEmpty else { return [] }
+        let feedCatMap = Dictionary(uniqueKeysWithValues: feeds.map { ($0.id, $0.categoryId) })
+        let catTitleMap = Dictionary(uniqueKeysWithValues: categories.map { ($0.id, $0.title) })
+
+        struct Bucket {
+            let kind: StreamSectionKind
+            let title: String
+            let destination: StreamDestination
+            let isTopic: Bool
+            let leadFeedId: Int?
+            var entries: [RSSEntry] = []
+        }
+
+        var buckets: [String: Bucket] = [:]
+        var order: [String] = []
+
+        for entry in entries {
+            let catId = feedCatMap[entry.feedId]
+            let key: String
+            if let catId, aggregatedTopicCategoryIDs.contains(catId) {
+                let title = catTitleMap[catId] ?? entry.feed?.categoryTitle ?? "Topic"
+                key = "topic-\(catId)"
+                if buckets[key] == nil {
+                    buckets[key] = Bucket(
+                        kind: .aggregatedTopic(categoryId: catId, title: title),
+                        title: title,
+                        destination: .category(id: catId, title: title),
+                        isTopic: true,
+                        leadFeedId: nil
+                    )
+                    order.append(key)
+                }
+            } else {
+                let title = entry.sourceTitle
+                key = "source-\(entry.feedId)"
+                if buckets[key] == nil {
+                    buckets[key] = Bucket(
+                        kind: .newsSource(feedId: entry.feedId, title: title),
+                        title: title,
+                        destination: .feed(id: entry.feedId, title: title),
+                        isTopic: false,
+                        leadFeedId: entry.feedId
+                    )
+                    order.append(key)
+                }
+            }
+            buckets[key]?.entries.append(entry)
+        }
+
+        let sections = order.compactMap { key -> StreamSection? in
+            guard let b = buckets[key] else { return nil }
+            return StreamSection(
+                id: key,
+                kind: b.kind,
+                title: b.title,
+                destination: b.destination,
+                entries: b.entries,
+                isTopic: b.isTopic,
+                leadFeedId: b.leadFeedId
+            )
+        }
+
+        return sections.sorted { lhs, rhs in
+            switch sortOrder {
+            case .topRanked:
+                let s1 = lhs.entries.map { triageScores[$0.id]?.score ?? 50.0 }.max() ?? 50.0
+                let s2 = rhs.entries.map { triageScores[$0.id]?.score ?? 50.0 }.max() ?? 50.0
+                if s1 != s2 { return s1 > s2 }
+                let d1 = lhs.entries.map(\.publishedAt).max() ?? .distantPast
+                let d2 = rhs.entries.map(\.publishedAt).max() ?? .distantPast
+                return d1 > d2
+            case .oldest:
+                let d1 = lhs.entries.map(\.publishedAt).min() ?? .distantFuture
+                let d2 = rhs.entries.map(\.publishedAt).min() ?? .distantFuture
+                return d1 < d2
+            case .latest:
+                let d1 = lhs.entries.map(\.publishedAt).max() ?? .distantPast
+                let d2 = rhs.entries.map(\.publishedAt).max() ?? .distantPast
+                return d1 > d2
+            }
+        }
+    }
 }

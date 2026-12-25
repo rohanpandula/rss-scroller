@@ -686,6 +686,8 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
     public var autoFetchFullTextWhenShort: Bool
     public var dedupeEnabled: Bool
     public var hideYouTubeShorts: Bool
+    public var aggregatedTopicCategoryIDs: Set<Int>
+    public var groupStreamBySource: Bool
     public var perFeedViewOverrides: [Int: FeedViewMode]
     public var perFeedDirectBrowser: Set<Int>
 
@@ -711,6 +713,8 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
         autoFetchFullTextWhenShort: Bool = true,
         dedupeEnabled: Bool = true,
         hideYouTubeShorts: Bool = true,
+        aggregatedTopicCategoryIDs: Set<Int> = [],
+        groupStreamBySource: Bool = true,
         perFeedViewOverrides: [Int: FeedViewMode] = [:],
         perFeedDirectBrowser: Set<Int> = []
     ) {
@@ -735,6 +739,8 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
         self.autoFetchFullTextWhenShort = autoFetchFullTextWhenShort
         self.dedupeEnabled = dedupeEnabled
         self.hideYouTubeShorts = hideYouTubeShorts
+        self.aggregatedTopicCategoryIDs = aggregatedTopicCategoryIDs
+        self.groupStreamBySource = groupStreamBySource
         self.perFeedViewOverrides = perFeedViewOverrides
         self.perFeedDirectBrowser = perFeedDirectBrowser
     }
@@ -762,6 +768,8 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
         autoFetchFullTextWhenShort = try c.decodeIfPresent(Bool.self, forKey: .autoFetchFullTextWhenShort) ?? true
         dedupeEnabled = try c.decodeIfPresent(Bool.self, forKey: .dedupeEnabled) ?? true
         hideYouTubeShorts = try c.decodeIfPresent(Bool.self, forKey: .hideYouTubeShorts) ?? true
+        aggregatedTopicCategoryIDs = try c.decodeIfPresent(Set<Int>.self, forKey: .aggregatedTopicCategoryIDs) ?? []
+        groupStreamBySource = try c.decodeIfPresent(Bool.self, forKey: .groupStreamBySource) ?? true
         perFeedViewOverrides = try c.decodeIfPresent([Int: FeedViewMode].self, forKey: .perFeedViewOverrides) ?? [:]
         perFeedDirectBrowser = try c.decodeIfPresent(Set<Int>.self, forKey: .perFeedDirectBrowser) ?? []
     }

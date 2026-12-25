@@ -143,6 +143,8 @@ final class IntelligenceTests: XCTestCase {
         XCTAssertTrue(prefs.autoFetchFullTextWhenShort)
         XCTAssertFalse(prefs.autoMarkReadOnPageFlip)
         XCTAssertFalse(prefs.autoMarkReadOnScroll)
+        XCTAssertTrue(prefs.groupStreamBySource)
+        XCTAssertTrue(prefs.aggregatedTopicCategoryIDs.isEmpty)
         XCTAssertEqual(SortOrder.topRanked.apiDirection, "desc")
         XCTAssertEqual(FeedFeedbackEvent.scrollDepth.rawValue, "scroll_depth")
         XCTAssertEqual(FeedFeedbackEvent.paragraphDwell.rawValue, "paragraph_dwell")

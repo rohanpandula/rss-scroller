@@ -16,8 +16,25 @@ struct LeftDrawerView: View {
                 LazyVStack(alignment: .leading, spacing: 2) {
                     smartSection
 
+                    if !store.aggregatedTopicCategories.isEmpty {
+                        HStack {
+                            Text("TOPICS")
+                                .font(.system(size: 11, weight: .bold))
+                                .tracking(0.8)
+                                .foregroundStyle(palette.metadata)
+                            Spacer()
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 18)
+                        .padding(.bottom, 6)
+
+                        ForEach(store.aggregatedTopicCategories) { category in
+                            categoryGroup(category)
+                        }
+                    }
+
                     HStack {
-                        Text("FEEDS")
+                        Text("NEWS SOURCES")
                             .font(.system(size: 11, weight: .bold))
                             .tracking(0.8)
                             .foregroundStyle(palette.metadata)
@@ -34,11 +51,11 @@ struct LeftDrawerView: View {
                         .accessibilityLabel("Add feed")
                     }
                     .padding(.horizontal, 16)
-                    .padding(.top, 18)
+                    .padding(.top, store.aggregatedTopicCategories.isEmpty ? 18 : 14)
                     .padding(.bottom, 6)
 
-                    ForEach(store.categories) { category in
-                        categoryGroup(category)
+                    ForEach(store.topLevelNewsSourceFeeds) { feed in
+                        feedRow(feed, indented: false)
                     }
 
                     if store.feeds.isEmpty {
@@ -213,7 +230,7 @@ struct LeftDrawerView: View {
                     store.selectDestination(dest)
                 } label: {
                     HStack(spacing: 8) {
-                        Image(systemName: "folder")
+                        Image(systemName: "rectangle.3.group")
                             .font(.system(size: 13.5, weight: isSelected ? .semibold : .regular))
                             .foregroundStyle(isSelected ? palette.accent : palette.snippet)
                         Text(category.title)
@@ -246,7 +263,12 @@ struct LeftDrawerView: View {
                     store.selectDestination(dest)
                     store.markAllAsRead()
                 } label: {
-                    Label("Mark Category Read", systemImage: "checkmark.circle")
+                    Label("Mark Topic Read", systemImage: "checkmark.circle")
+                }
+                Button {
+                    store.toggleAggregatedTopic(category.id)
+                } label: {
+                    Label("Ungroup into News Sources", systemImage: "rectangle.stack.badge.minus")
                 }
                 Button {
                     if !isSidebarMode { store.isDrawerOpen = false }
@@ -258,13 +280,13 @@ struct LeftDrawerView: View {
 
             if !isCollapsed {
                 ForEach(catFeeds) { feed in
-                    feedRow(feed)
+                    feedRow(feed, indented: true)
                 }
             }
         }
     }
 
-    private func feedRow(_ feed: RSSFeed) -> some View {
+    private func feedRow(_ feed: RSSFeed, indented: Bool = true) -> some View {
         let dest = StreamDestination.feed(id: feed.id, title: feed.title)
         let isSelected = store.currentDestination == dest
         let unread = store.counters.unreadCount(forFeedId: feed.id)
@@ -286,7 +308,7 @@ struct LeftDrawerView: View {
                         .foregroundStyle(isSelected ? palette.accent : palette.metadata)
                 }
             }
-            .padding(.leading, 40)
+            .padding(.leading, indented ? 40 : 16)
             .padding(.trailing, 16)
             .padding(.vertical, 7)
             .background(isSelected ? palette.drawerSelected : Color.clear)
@@ -304,6 +326,23 @@ struct LeftDrawerView: View {
                 store.markAllAsRead()
             } label: {
                 Label("Mark Feed Read", systemImage: "checkmark")
+            }
+            if !store.isAggregatedTopic(feed.categoryId),
+               let cat = store.categories.first(where: { $0.id == feed.categoryId }),
+               store.feeds(in: cat.id).count >= 2 {
+                Button {
+                    store.toggleAggregatedTopic(cat.id)
+                } label: {
+                    Label("Group ‘\(cat.title)’ as Topic", systemImage: "rectangle.3.group")
+                }
+            }
+            if store.isXFeed(feed.id) {
+                Button {
+                    if !isSidebarMode { store.isDrawerOpen = false }
+                    store.isShowingXFeedTuning = true
+                } label: {
+                    Label("Tune For You on X…", systemImage: "slider.horizontal.3")
+                }
             }
             Button {
                 if !isSidebarMode { store.isDrawerOpen = false }

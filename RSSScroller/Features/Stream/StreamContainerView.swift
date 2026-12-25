@@ -208,6 +208,12 @@ struct StreamContainerView: View {
                     Label(store.preferences.dedupeEnabled ? "Dedupe Across Feeds: On" : "Dedupe Across Feeds: Off",
                           systemImage: store.preferences.dedupeEnabled ? "square.stack.3d.up.fill" : "square.stack.3d.up")
                 }
+                Button {
+                    store.preferences.groupStreamBySource.toggle()
+                } label: {
+                    Label(store.preferences.groupStreamBySource ? "Group by Source & Topic: On" : "Group by Source & Topic: Off",
+                          systemImage: store.preferences.groupStreamBySource ? "rectangle.3.group.fill" : "rectangle.3.group")
+                }
             }
 
             if let feedId = store.currentDestination.feedId {

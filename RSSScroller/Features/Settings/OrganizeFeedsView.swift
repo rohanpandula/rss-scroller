@@ -97,9 +97,21 @@ struct OrganizeFeedsView: View {
                             }
                         }
                     } header: {
-                        HStack {
+                        let isTopic = store.isAggregatedTopic(category.id)
+                        HStack(spacing: 8) {
                             Text(category.title)
                             Spacer()
+                            Button {
+                                store.toggleAggregatedTopic(category.id)
+                            } label: {
+                                Text(isTopic ? "Topic ✓" : "Group as Topic")
+                                    .font(.caption2.weight(.bold))
+                                    .foregroundStyle(isTopic ? .white : palette.accent)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(isTopic ? palette.accent : palette.accentSoft, in: Capsule())
+                            }
+                            .buttonStyle(.plain)
                             if store.feeds(in: category.id).isEmpty {
                                 Button("Remove") {
                                     Task { try? await store.deleteCategory(id: category.id) }

@@ -1267,6 +1267,28 @@ final class ScrollerStore {
 
     func feeds(in categoryId: Int) -> [RSSFeed] { feeds.filter { $0.categoryId == categoryId } }
 
+    func isAggregatedTopic(_ categoryId: Int) -> Bool {
+        preferences.aggregatedTopicCategoryIDs.contains(categoryId)
+    }
+
+    func toggleAggregatedTopic(_ categoryId: Int) {
+        if preferences.aggregatedTopicCategoryIDs.contains(categoryId) {
+            preferences.aggregatedTopicCategoryIDs.remove(categoryId)
+        } else {
+            preferences.aggregatedTopicCategoryIDs.insert(categoryId)
+        }
+    }
+
+    var aggregatedTopicCategories: [RSSCategory] {
+        categories.filter { preferences.aggregatedTopicCategoryIDs.contains($0.id) }
+    }
+
+    var topLevelNewsSourceFeeds: [RSSFeed] {
+        feeds
+            .filter { !preferences.aggregatedTopicCategoryIDs.contains($0.categoryId) }
+            .sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
     func toggleCategoryCollapsed(_ categoryId: Int) {
         if collapsedCategoryIDs.contains(categoryId) {
             collapsedCategoryIDs.remove(categoryId)

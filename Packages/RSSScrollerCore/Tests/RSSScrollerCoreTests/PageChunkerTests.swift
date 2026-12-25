@@ -115,4 +115,51 @@ final class PageChunkerTests: XCTestCase {
         XCTAssertEqual(Set(cover.allCoverEntries.map(\.id)).count, 5)
         XCTAssertEqual(cover.allCoverEntries.count + cover.remainder.count, pool.count)
     }
+
+    func testGroupIntoSectionsBySourceAndAggregatedTopic() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let cats = [
+            RSSCategory(id: 2, title: "Tech"),
+            RSSCategory(id: 3, title: "Apple & iOS"),
+            RSSCategory(id: 4, title: "Photography")
+        ]
+        let feeds = [
+            RSSFeed(id: 1, categoryId: 2, categoryTitle: "Tech", title: "The Verge", siteURL: "https://theverge.com", feedURL: "https://theverge.com/rss"),
+            RSSFeed(id: 2, categoryId: 2, categoryTitle: "Tech", title: "Hacker News", siteURL: "https://news.ycombinator.com", feedURL: "https://hnrss.org/frontpage"),
+            RSSFeed(id: 3, categoryId: 4, categoryTitle: "Photography", title: "PetaPixel", siteURL: "https://petapixel.com", feedURL: "https://petapixel.com/feed"),
+            RSSFeed(id: 4, categoryId: 4, categoryTitle: "Photography", title: "DPReview", siteURL: "https://dpreview.com", feedURL: "https://dpreview.com/feed"),
+            RSSFeed(id: 5, categoryId: 3, categoryTitle: "Apple & iOS", title: "9to5Mac", siteURL: "https://9to5mac.com", feedURL: "https://9to5mac.com/feed")
+        ]
+        let entries = [
+            RSSEntry(id: 10, feedId: 1, title: "Verge Story", url: "https://theverge.com/1", content: "<p>a</p>", publishedAt: now.addingTimeInterval(300), feed: EntryFeedRef(id: 1, title: "The Verge")),
+            RSSEntry(id: 11, feedId: 2, title: "HN Story", url: "https://hn.example/1", content: "<p>b</p>", publishedAt: now.addingTimeInterval(200), feed: EntryFeedRef(id: 2, title: "Hacker News")),
+            RSSEntry(id: 12, feedId: 3, title: "Lens Review", url: "https://petapixel.com/1", content: "<p>c</p>", publishedAt: now.addingTimeInterval(400), feed: EntryFeedRef(id: 3, title: "PetaPixel")),
+            RSSEntry(id: 13, feedId: 4, title: "Camera News", url: "https://dpreview.com/1", content: "<p>d</p>", publishedAt: now.addingTimeInterval(150), feed: EntryFeedRef(id: 4, title: "DPReview")),
+            RSSEntry(id: 14, feedId: 5, title: "iOS Beta", url: "https://9to5mac.com/1", content: "<p>e</p>", publishedAt: now.addingTimeInterval(100), feed: EntryFeedRef(id: 5, title: "9to5Mac"))
+        ]
+
+        let sections = PageChunker.groupIntoSections(
+            entries: entries,
+            feeds: feeds,
+            categories: cats,
+            aggregatedTopicCategoryIDs: [3, 4],
+            sortOrder: .latest
+        )
+        XCTAssertEqual(sections.count, 4)
+        XCTAssertEqual(sections[0].title, "Photography")
+        XCTAssertTrue(sections[0].isTopic)
+        XCTAssertEqual(sections[0].entries.map(\.id), [12, 13])
+
+        XCTAssertEqual(sections[1].title, "The Verge")
+        XCTAssertFalse(sections[1].isTopic)
+
+        XCTAssertEqual(sections[2].title, "Hacker News")
+        XCTAssertFalse(sections[2].isTopic)
+
+        XCTAssertEqual(sections[3].title, "Apple & iOS")
+        XCTAssertTrue(sections[3].isTopic)
+
+        let total = sections.reduce(0) { $0 + $1.entries.count }
+        XCTAssertEqual(total, entries.count)
+    }
 }

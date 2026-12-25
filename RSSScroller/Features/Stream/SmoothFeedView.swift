@@ -16,14 +16,29 @@ struct SmoothFeedView: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
     var body: some View {
+        let shouldGroupBySource = store.preferences.groupStreamBySource
+            && (store.currentDestination == .today || store.currentDestination == .all)
+            && viewMode != .fullArticles
+
         let magazineCover = (viewMode == .magazine && entries.count >= 5)
             ? PageChunker.buildMagazineCover(entries: entries, triageScores: store.triageScores)
             : PageChunker.MagazineCoverSplit(lead: nil, topFour: [], remainder: entries)
         let hasMagazineCover = magazineCover.hasCover
 
-        let heroSplit = (!hasMagazineCover && isTodayView && viewMode != .fullArticles && entries.count > 4)
+        let heroSplit = (!hasMagazineCover && !shouldGroupBySource && isTodayView && viewMode != .fullArticles && entries.count > 4)
             ? PageChunker.splitTodayHighlights(entries: entries, maxHighlights: 3)
             : (highlights: [RSSEntry](), remainder: magazineCover.remainder)
+
+        let sections = shouldGroupBySource
+            ? PageChunker.groupIntoSections(
+                entries: magazineCover.remainder,
+                feeds: store.feeds,
+                categories: store.categories,
+                aggregatedTopicCategoryIDs: store.preferences.aggregatedTopicCategoryIDs,
+                triageScores: store.triageScores,
+                sortOrder: store.preferences.sortOrder
+            )
+            : []
 
         ScrollView {
             LazyVStack(spacing: 0) {
@@ -40,7 +55,33 @@ struct SmoothFeedView: View {
                     TodayHeroCarousel(entries: heroSplit.highlights, onTap: onOpenArticle)
                 }
 
-                if viewMode == .cards {
+                if shouldGroupBySource {
+                    ForEach(sections) { section in
+                        sectionHeader(section)
+                        if viewMode == .cards {
+                            let cols = horizontalSizeClass == .regular
+                                ? [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
+                                : [GridItem(.flexible())]
+                            LazyVGrid(columns: cols, spacing: 14) {
+                                ForEach(section.entries) { entry in
+                                    row(entry)
+                                }
+                            }
+                            .padding(.horizontal, 14)
+                            .padding(.top, 10)
+                            .padding(.bottom, 8)
+                        } else {
+                            ForEach(section.entries) { entry in
+                                row(entry)
+                                    .onDisappear {
+                                        if store.preferences.autoMarkReadOnScroll && entry.isUnread && store.currentDestination != .readLater {
+                                            store.setEntriesStatus([entry.id], status: .read, showUndo: false)
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                } else if viewMode == .cards {
                     let cols = horizontalSizeClass == .regular
                         ? [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
                         : [GridItem(.flexible())]
@@ -145,6 +186,54 @@ struct SmoothFeedView: View {
                     }
                 }
             )
+        }
+    }
+
+    private func sectionHeader(_ section: PageChunker.StreamSection) -> some View {
+        HStack(spacing: 8) {
+            if section.isTopic {
+                Image(systemName: "rectangle.3.group.fill")
+                    .font(.system(size: 12.5, weight: .bold))
+                    .foregroundStyle(palette.accent)
+            } else if let fid = section.leadFeedId {
+                FeedFaviconView(feedId: fid, fallbackTitle: section.title, size: 16)
+            }
+            Text(section.title.uppercased())
+                .font(.system(size: 12, weight: .heavy))
+                .tracking(0.6)
+                .foregroundStyle(palette.titleUnread)
+                .lineLimit(1)
+            if section.isTopic {
+                Text("TOPIC")
+                    .font(.system(size: 9, weight: .heavy))
+                    .tracking(0.5)
+                    .foregroundStyle(palette.accent)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(palette.accentSoft, in: Capsule())
+            }
+            Text("\(section.entries.count)")
+                .font(.system(size: 11, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(palette.metadata)
+            Spacer()
+            Button {
+                store.selectDestination(section.destination)
+            } label: {
+                HStack(spacing: 3) {
+                    Text("Open")
+                    Image(systemName: "arrow.right")
+                }
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(palette.accent)
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 9)
+        .background(palette.drawerBackground.opacity(0.65))
+        .overlay(alignment: .bottom) {
+            Rectangle().fill(palette.hairline).frame(height: 0.75)
         }
     }
 }
