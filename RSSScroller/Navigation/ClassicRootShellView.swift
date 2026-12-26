@@ -277,6 +277,20 @@ struct ClassicRootShellView: View {
 
     private var compactShell: some View {
         let drawerWidth = min(CGFloat(metrics.width) * 0.82, 312)
+        let streamView = StreamContainerView(onToggleNavigation: {
+            withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 360, damping: 34)) {
+                store.isDrawerOpen.toggle()
+            }
+        })
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+        #if os(iOS)
+        let mainView = NavigationStack {
+            streamView
+        }
+        #else
+        let mainView = streamView
+        #endif
 
         return DrawerOverlayHost(
             drawerWidth: drawerWidth,
@@ -287,12 +301,7 @@ struct ClassicRootShellView: View {
             allowEdgeOpen: store.activeReaderEntryID == nil,
             parallaxFactor: 0.18,
             scrimColor: palette.scrim,
-            main: StreamContainerView(onToggleNavigation: {
-                withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 360, damping: 34)) {
-                    store.isDrawerOpen.toggle()
-                }
-            })
-            .frame(maxWidth: .infinity, maxHeight: .infinity),
+            main: mainView,
             drawer: LeftDrawerView(isSidebarMode: false)
                 .frame(width: drawerWidth)
                 .background(palette.drawerBackground.ignoresSafeArea())

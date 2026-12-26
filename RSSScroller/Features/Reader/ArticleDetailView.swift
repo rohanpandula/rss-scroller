@@ -57,7 +57,7 @@ struct ArticleDetailView: View {
             .frame(maxWidth: 720, alignment: .leading)
             .padding(.horizontal, 20)
             .padding(.top, 10)
-            .padding(.bottom, 16)
+            .padding(.bottom, 24)
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
             .onTapGesture(perform: onTapContent)
@@ -113,6 +113,8 @@ struct ArticleDetailView: View {
                   !currentEntry.isXPost,
                   !currentEntry.isYouTubeVideo,
                   currentEntry.snippet.count < 280 else { return }
+            try? await Task.sleep(for: .milliseconds(450))
+            guard !Task.isCancelled else { return }
             didAttemptAutoFetch = true
             _ = await store.fetchFullContent(for: entry.id)
         }

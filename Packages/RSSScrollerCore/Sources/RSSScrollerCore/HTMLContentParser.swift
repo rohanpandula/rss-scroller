@@ -52,14 +52,21 @@ public enum HTMLContentParser {
         "beacon"
     ]
 
+    private final class BlocksBox: NSObject {
+        let blocks: [ArticleBlock]
+        init(_ blocks: [ArticleBlock]) { self.blocks = blocks }
+    }
+
     private final class ParserCache: @unchecked Sendable {
         let snippets = NSCache<NSString, NSString>()
         let heroURLs = NSCache<NSString, NSString>()
+        let parsedBlocks = NSCache<NSString, BlocksBox>()
         static let nilSentinel = "__NONE__"
 
         init() {
             snippets.countLimit = 800
             heroURLs.countLimit = 800
+            parsedBlocks.countLimit = 200
         }
     }
 
@@ -209,11 +216,17 @@ public enum HTMLContentParser {
 
     public static func parseArticleBlocks(html: String, baseURL: URL? = nil) -> [ArticleBlock] {
         guard !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
+        let key = cacheKey(prefix: baseURL?.absoluteString ?? "", html: html)
+        if let cached = cache.parsedBlocks.object(forKey: key) {
+            return cached.blocks
+        }
         let cleaned = stripNonContentBlocks(html)
 
         // Plain text fallback when no block HTML tags exist
         if !cleaned.contains("<") {
-            return plainTextParagraphs(from: cleaned)
+            let result = plainTextParagraphs(from: cleaned)
+            cache.parsedBlocks.setObject(BlocksBox(result), forKey: key)
+            return result
         }
 
         let tokenizer = tokenizerRegex
@@ -476,6 +489,7 @@ public enum HTMLContentParser {
         }
         flushBlock()
 
+        cache.parsedBlocks.setObject(BlocksBox(blocks), forKey: key)
         return blocks
     }
 

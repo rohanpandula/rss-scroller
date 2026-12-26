@@ -78,7 +78,15 @@ struct DiscussionReaderView: View {
             maxScrollDepth = 0
             didClickLink = false
             mode = .comments
+            collapsedCommentIDs = []
+            if let cached = store.cachedDiscussion(for: target) {
+                thread = cached
+                isLoading = false
+                return
+            }
             isLoading = true
+            try? await Task.sleep(for: .milliseconds(160))
+            guard !Task.isCancelled else { return }
             thread = await store.loadDiscussion(for: target, entry: entry)
             isLoading = false
         }
@@ -158,16 +166,15 @@ struct DiscussionReaderView: View {
                     .accessibilityLabel("Open original article in browser")
                 }
 
-                Picker("View", selection: $mode) {
-                    Text(commentCountLabel).tag(Mode.comments)
-                    Text("Article").tag(Mode.article)
+                HStack(spacing: 4) {
+                    modeTabButton(title: commentCountLabel, tab: .comments)
+                    modeTabButton(title: "Article", tab: .article)
                 }
-                .pickerStyle(.segmented)
-                .onChange(of: mode) { _, newMode in
-                    if newMode == .article {
-                        didClickLink = true
-                        store.recordBehavior(entryId: entry.id, eventType: .linkClick, value: 1.0)
-                    }
+                .padding(3)
+                .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(palette.hairline.opacity(0.6), lineWidth: 0.5)
                 }
             } else {
                 HStack(spacing: 6) {
@@ -212,6 +219,29 @@ struct DiscussionReaderView: View {
         }
     }
 
+    private func modeTabButton(title: String, tab: Mode) -> some View {
+        let isActive = mode == tab
+        return Button {
+            withAnimation(.easeInOut(duration: 0.16)) {
+                mode = tab
+            }
+            if tab == .article {
+                didClickLink = true
+                store.recordBehavior(entryId: entry.id, eventType: .linkClick, value: 1.0)
+            }
+        } label: {
+            Text(title)
+                .font(.system(size: 13, weight: isActive ? .bold : .semibold))
+                .foregroundStyle(isActive ? .white : palette.titleUnread.opacity(0.85))
+                .lineLimit(1)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 7)
+                .background(isActive ? palette.accent : Color.clear, in: RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     // MARK: - Comments Surface
 
     @ViewBuilder
@@ -232,9 +262,15 @@ struct DiscussionReaderView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         } else if let thread {
-            let visibleComments = computeVisibleComments(from: thread.comments)
+            let visibleComments = DiscussionTreeHelper.visibleComments(
+                from: thread.comments,
+                collapsedIDs: collapsedCommentIDs
+            )
+            let rootIDs = DiscussionTreeHelper.allRootCommentIDs(in: thread.comments)
+            let allRootsCollapsed = !rootIDs.isEmpty && rootIDs.isSubset(of: collapsedCommentIDs)
+
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 8) {
+                LazyVStack(alignment: .leading, spacing: 7) {
                     if !thread.selfText.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(spacing: 6) {
@@ -244,16 +280,42 @@ struct DiscussionReaderView: View {
                                     .foregroundStyle(palette.accent)
                                 Spacer()
                             }
-                            Text(thread.selfText)
-                                .font(.system(size: 14.5))
+                            Text(commentAttributedText(thread.selfText, size: 14.5))
                                 .lineSpacing(4)
                                 .foregroundStyle(palette.titleUnread.opacity(0.92))
-                                .textSelection(.enabled)
+                                .tint(palette.accent)
                         }
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .padding(.bottom, 4)
+                    }
+
+                    if rootIDs.count >= 2 {
+                        HStack {
+                            Text("\(rootIDs.count) threads · tap any comment to collapse")
+                                .font(.system(size: 11, weight: .medium))
+                                .foregroundStyle(palette.metadata)
+                                .lineLimit(1)
+                            Spacer(minLength: 8)
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.18)) {
+                                    if allRootsCollapsed {
+                                        collapsedCommentIDs.subtract(rootIDs)
+                                    } else {
+                                        collapsedCommentIDs.formUnion(rootIDs)
+                                    }
+                                }
+                                Haptics.subtleSelection()
+                            } label: {
+                                Text(allRootsCollapsed ? "Expand all" : "Collapse all")
+                                    .font(.system(size: 11.5, weight: .semibold))
+                                    .foregroundStyle(palette.accent)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 2)
+                        .padding(.bottom, 2)
                     }
 
                     if visibleComments.isEmpty {
@@ -263,7 +325,7 @@ struct DiscussionReaderView: View {
                             .padding(.vertical, 24)
                     } else {
                         ForEach(visibleComments) { item in
-                            commentRow(item.comment, hiddenCount: item.hiddenChildren)
+                            commentRow(item)
                         }
                     }
 
@@ -292,10 +354,8 @@ struct DiscussionReaderView: View {
                 .frame(maxWidth: 720, alignment: .leading)
                 .padding(.horizontal, 14)
                 .padding(.top, 12)
-                .padding(.bottom, 16)
+                .padding(.bottom, 24)
                 .frame(maxWidth: .infinity)
-                .contentShape(Rectangle())
-                .onTapGesture(perform: onTapContent)
             }
             .onScrollGeometryChange(for: Double.self) { geo in
                 let maxOffset = max(1.0, geo.contentSize.height - geo.containerSize.height)
@@ -318,35 +378,50 @@ struct DiscussionReaderView: View {
         }
     }
 
-    private struct VisibleComment: Identifiable {
-        let comment: DiscussionComment
-        let hiddenChildren: Int
-        var id: String { comment.id }
-    }
-
-    private func computeVisibleComments(from all: [DiscussionComment]) -> [VisibleComment] {
-        var result: [VisibleComment] = []
-        var i = 0
-        while i < all.count {
-            let c = all[i]
-            if collapsedCommentIDs.contains(c.id) {
-                var j = i + 1
-                while j < all.count && all[j].depth > c.depth {
-                    j += 1
-                }
-                result.append(VisibleComment(comment: c, hiddenChildren: j - i - 1))
-                i = j
+    private func toggleCollapse(_ id: String) {
+        withAnimation(.easeInOut(duration: 0.16)) {
+            if collapsedCommentIDs.contains(id) {
+                collapsedCommentIDs.remove(id)
             } else {
-                result.append(VisibleComment(comment: c, hiddenChildren: 0))
-                i += 1
+                collapsedCommentIDs.insert(id)
             }
         }
-        return result
+        Haptics.subtleSelection()
     }
 
-    private func commentRow(_ comment: DiscussionComment, hiddenCount: Int) -> some View {
+    private func commentAttributedText(_ raw: String, size: CGFloat) -> AttributedString {
+        let runs = XPostFormatter.tokenizeTweetParagraph(raw)
+        var combined = AttributedString()
+        for run in runs {
+            switch run {
+            case .plain(let s), .bold(let s):
+                var part = AttributedString(s)
+                part.font = .system(size: size)
+                combined.append(part)
+            case .italic(let s):
+                var part = AttributedString(s)
+                part.font = .system(size: size).italic()
+                combined.append(part)
+            case .code(let s):
+                var part = AttributedString(s)
+                part.font = .system(size: max(12, size - 1.5), design: .monospaced)
+                combined.append(part)
+            case .link(let text, let url):
+                var part = AttributedString(text)
+                part.font = .system(size: size)
+                part.link = url
+                part.underlineStyle = .single
+                combined.append(part)
+            }
+        }
+        return combined
+    }
+
+    private func commentRow(_ item: VisibleDiscussionComment) -> some View {
+        let comment = item.comment
+        let isCollapsed = item.isCollapsed
+        let hiddenCount = item.hiddenDescendantCount
         let indent = CGFloat(min(comment.depth, 5)) * 12
-        let isCollapsed = collapsedCommentIDs.contains(comment.id)
         let depthColors: [Color] = [
             palette.accent,
             Color(hex: 0x4EA1F3),
@@ -354,72 +429,74 @@ struct DiscussionReaderView: View {
             Color(hex: 0xB37FEB),
             Color(hex: 0xF27474)
         ]
-        let railColor = comment.depth == 0 ? palette.hairline : depthColors[(comment.depth - 1) % depthColors.count].opacity(0.65)
+        let railColor = comment.depth == 0 ? palette.hairline : depthColors[(comment.depth - 1) % depthColors.count].opacity(0.75)
 
-        return HStack(alignment: .top, spacing: 8) {
+        return HStack(alignment: .top, spacing: 2) {
             if comment.depth > 0 {
-                RoundedRectangle(cornerRadius: 1.5)
-                    .fill(railColor)
-                    .frame(width: 2.5)
+                ZStack {
+                    Color.clear
+                    RoundedRectangle(cornerRadius: 1.5)
+                        .fill(railColor)
+                        .frame(width: 2.5)
+                }
+                .frame(width: 14)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    toggleCollapse(item.rootCommentID)
+                }
+                .accessibilityLabel("Collapse parent thread")
             }
 
-            VStack(alignment: .leading, spacing: 5) {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        if isCollapsed {
-                            collapsedCommentIDs.remove(comment.id)
-                        } else {
-                            collapsedCommentIDs.insert(comment.id)
-                        }
+            VStack(alignment: .leading, spacing: isCollapsed ? 0 : 5) {
+                HStack(spacing: 6) {
+                    Text(comment.author)
+                        .font(.system(size: 12, weight: .bold))
+                        .foregroundStyle(comment.isOP ? palette.accent : palette.titleUnread)
+                    if comment.isOP {
+                        Text("OP")
+                            .font(.system(size: 9, weight: .heavy))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1)
+                            .background(palette.accent, in: Capsule())
                     }
-                    Haptics.subtleSelection()
-                } label: {
-                    HStack(spacing: 6) {
-                        Text(comment.author)
-                            .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(comment.isOP ? palette.accent : palette.titleUnread)
-                        if comment.isOP {
-                            Text("OP")
-                                .font(.system(size: 9, weight: .heavy))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 5)
-                                .padding(.vertical, 1)
-                                .background(palette.accent, in: Capsule())
-                        }
-                        if let pts = comment.points {
-                            Text("\(pts) pts")
-                                .font(.system(size: 10.5))
-                                .monospacedDigit()
-                                .foregroundStyle(palette.metadata)
-                        }
-                        let age = relativeTime(from: comment.createdAt)
-                        if !age.isEmpty {
-                            Text("· \(age)")
-                                .font(.system(size: 10.5))
-                                .foregroundStyle(palette.metadata)
-                        }
-                        Spacer()
-                        if isCollapsed {
-                            Text(hiddenCount > 0 ? "+\(hiddenCount) hidden" : "collapsed")
-                                .font(.system(size: 10.5, weight: .semibold))
-                                .foregroundStyle(palette.accent)
-                        }
+                    if let pts = comment.points {
+                        Text("\(pts) pts")
+                            .font(.system(size: 10.5))
+                            .monospacedDigit()
+                            .foregroundStyle(palette.metadata)
                     }
-                    .contentShape(Rectangle())
+                    let age = relativeTime(from: comment.createdAt)
+                    if !age.isEmpty {
+                        Text("· \(age)")
+                            .font(.system(size: 10.5))
+                            .foregroundStyle(palette.metadata)
+                    }
+                    Spacer(minLength: 4)
+                    if isCollapsed {
+                        Text(hiddenCount > 0 ? "+\(hiddenCount) more" : "+")
+                            .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(palette.accent)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(palette.accentSoft, in: Capsule())
+                    } else {
+                        Text("[–]")
+                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(palette.metadata)
+                    }
                 }
-                .buttonStyle(.plain)
 
                 if !isCollapsed {
-                    Text(comment.text)
-                        .font(.system(size: 14))
+                    Text(commentAttributedText(comment.text, size: 14))
                         .lineSpacing(4)
                         .foregroundStyle(palette.titleUnread.opacity(0.92))
-                        .textSelection(.enabled)
+                        .tint(palette.accent)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             .padding(.horizontal, 11)
-            .padding(.vertical, 9)
+            .padding(.vertical, isCollapsed ? 7 : 9)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
                 comment.depth == 0 ? palette.cardBackground : palette.elevatedBackground.opacity(0.7),
@@ -431,8 +508,40 @@ struct DiscussionReaderView: View {
                         .stroke(palette.hairline.opacity(0.75), lineWidth: 0.6)
                 }
             }
+            .contentShape(Rectangle())
+            .onTapGesture {
+                toggleCollapse(comment.id)
+            }
+            .contextMenu {
+                Button {
+                    toggleCollapse(comment.id)
+                } label: {
+                    Label(isCollapsed ? "Expand Comment" : "Collapse Comment", systemImage: isCollapsed ? "plus.rectangle" : "minus.rectangle")
+                }
+                if comment.depth > 0 {
+                    Button {
+                        toggleCollapse(item.rootCommentID)
+                    } label: {
+                        Label("Collapse Root Thread", systemImage: "arrow.up.to.line.compact")
+                    }
+                }
+                Divider()
+                Button {
+                    PairingClipboard.copy(comment.text)
+                    Haptics.subtleSelection()
+                } label: {
+                    Label("Copy Comment", systemImage: "doc.on.doc")
+                }
+                if let onAskPassage {
+                    Button {
+                        onAskPassage(comment.text)
+                    } label: {
+                        Label("Ask About This Comment", systemImage: "text.magnifyingglass")
+                    }
+                }
+            }
         }
-        .padding(.leading, indent)
+        .padding(.leading, max(0, indent - (comment.depth > 0 ? 8 : 0)))
     }
 
     private func relativeTime(from iso: String) -> String {

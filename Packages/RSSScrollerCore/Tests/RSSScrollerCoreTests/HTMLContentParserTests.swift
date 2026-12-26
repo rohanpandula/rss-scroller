@@ -291,4 +291,33 @@ final class HTMLContentParserTests: XCTestCase {
         XCTAssertTrue(decoded.hideSponsoredPosts)
         XCTAssertTrue(decoded.hideYouTubeShorts)
     }
+
+    func testDiscussionTreeHelperCollapsing() {
+        let comments = [
+            DiscussionComment(id: "r1", author: "alice", text: "Root 1", depth: 0),
+            DiscussionComment(id: "r1c1", author: "bob", text: "Reply 1", depth: 1),
+            DiscussionComment(id: "r1c1g1", author: "carol", text: "Grandchild", depth: 2),
+            DiscussionComment(id: "r1c2", author: "dave", text: "Reply 2", depth: 1),
+            DiscussionComment(id: "r2", author: "eve", text: "Root 2", depth: 0)
+        ]
+
+        XCTAssertEqual(DiscussionTreeHelper.allRootCommentIDs(in: comments), ["r1", "r2"])
+
+        let expanded = DiscussionTreeHelper.visibleComments(from: comments, collapsedIDs: [])
+        XCTAssertEqual(expanded.map(\.id), ["r1", "r1c1", "r1c1g1", "r1c2", "r2"])
+        XCTAssertEqual(expanded[0].totalDescendantCount, 3)
+        XCTAssertEqual(expanded[0].hiddenDescendantCount, 0)
+        XCTAssertEqual(expanded[2].rootCommentID, "r1")
+        XCTAssertEqual(expanded[4].rootCommentID, "r2")
+
+        let collapsedMid = DiscussionTreeHelper.visibleComments(from: comments, collapsedIDs: ["r1c1"])
+        XCTAssertEqual(collapsedMid.map(\.id), ["r1", "r1c1", "r1c2", "r2"])
+        XCTAssertEqual(collapsedMid[1].isCollapsed, true)
+        XCTAssertEqual(collapsedMid[1].hiddenDescendantCount, 1)
+
+        let collapsedRoot = DiscussionTreeHelper.visibleComments(from: comments, collapsedIDs: ["r1"])
+        XCTAssertEqual(collapsedRoot.map(\.id), ["r1", "r2"])
+        XCTAssertEqual(collapsedRoot[0].isCollapsed, true)
+        XCTAssertEqual(collapsedRoot[0].hiddenDescendantCount, 3)
+    }
 }

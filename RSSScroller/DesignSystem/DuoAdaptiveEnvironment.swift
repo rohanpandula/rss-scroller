@@ -14,12 +14,34 @@ private struct DuoLayoutMetricsKey: EnvironmentKey {
     )
 }
 
+private struct HasSystemVerticalBarKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     var duoLayout: DuoLayoutMetrics {
         get { self[DuoLayoutMetricsKey.self] }
         set { self[DuoLayoutMetricsKey.self] = newValue }
     }
+
+    var hasSystemVerticalBar: Bool {
+        get { self[HasSystemVerticalBarKey.self] }
+        set { self[HasSystemVerticalBarKey.self] = newValue }
+    }
 }
+
+#if os(iOS)
+@available(iOS 27.1, *)
+private struct VerticalBarEdgeReader<Content: View>: View {
+    @Environment(\.toolbarVerticalEdge) private var toolbarVerticalEdge
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        content()
+            .environment(\.hasSystemVerticalBar, toolbarVerticalEdge != nil)
+    }
+}
+#endif
 
 #if canImport(UIKit)
 /// Observes hardware hinge state on iPhone Duo via iOS 27.1's `UIHingeInteraction`.
@@ -105,23 +127,34 @@ struct DuoAdaptiveLayoutReader<Content: View>: View {
                 hingeStatus: hingeStatus,
                 hingeAngleRadians: hingeAngleRadians
             )
-            content(metrics)
+            let layoutContent = content(metrics)
                 .environment(\.duoLayout, metrics)
                 .animation(.smooth(duration: 0.28), value: metrics.formFactor)
-                #if canImport(UIKit)
-                .background {
-                    HingeObserverView { status, angle in
-                        if hingeStatus != status {
-                            hingeStatus = status
-                        }
-                        if hingeAngleRadians != angle {
-                            hingeAngleRadians = angle
-                        }
+            #if os(iOS)
+            Group {
+                if #available(iOS 27.1, *) {
+                    VerticalBarEdgeReader {
+                        layoutContent
                     }
-                    .frame(width: 0, height: 0)
-                    .allowsHitTesting(false)
+                } else {
+                    layoutContent
                 }
-                #endif
+            }
+            .background {
+                HingeObserverView { status, angle in
+                    if hingeStatus != status {
+                        hingeStatus = status
+                    }
+                    if hingeAngleRadians != angle {
+                        hingeAngleRadians = angle
+                    }
+                }
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+            }
+            #else
+            layoutContent
+            #endif
         }
     }
 }

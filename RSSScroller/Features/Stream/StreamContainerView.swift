@@ -7,15 +7,28 @@ struct StreamContainerView: View {
     @Environment(ScrollerStore.self) private var store
     @Environment(\.classicPalette) private var palette
     @Environment(\.duoLayout) private var metrics
+    @Environment(\.hasSystemVerticalBar) private var hasSystemVerticalBar
 
     private var activeViewMode: FeedViewMode {
         store.preferences.effectiveView(for: store.currentDestination)
     }
 
+    private var headerSubtitleText: String {
+        if store.isSyncing { return "Syncing feeds…" }
+        let unread = store.unreadCount(for: store.currentDestination)
+        if unread > 0 {
+            return "\(unread) \(store.currentDestination == .readLater ? "saved" : "unread")"
+        }
+        return ""
+    }
+
     var body: some View {
         @Bindable var store = store
+        let useVerticalBar = hasSystemVerticalBar && metrics.formFactor == .duoCover
         VStack(spacing: 0) {
-            topHeader
+            if !useVerticalBar {
+                topHeader
+            }
 
             if store.isSearchActive {
                 searchBar
@@ -39,7 +52,9 @@ struct StreamContainerView: View {
                 .background(Color.red.opacity(0.88))
             }
 
-            Divider().overlay(palette.hairline)
+            if !useVerticalBar {
+                Divider().overlay(palette.hairline)
+            }
 
             ZStack(alignment: .bottom) {
                 contentBody
@@ -53,6 +68,116 @@ struct StreamContainerView: View {
             .animation(.spring(response: 0.28, dampingFraction: 0.9), value: store.undoBanner?.id)
         }
         .background(palette.background)
+        #if os(iOS)
+        .navigationTitle(useVerticalBar ? store.currentDestination.title : "")
+        .inlineNavigationBarTitle()
+        .duoNavigationSubtitle(useVerticalBar ? headerSubtitleText : "")
+        .duoVerticalBarEnabled()
+        .toolbar(useVerticalBar ? .visible : .hidden, for: .navigationBar)
+        .toolbar(useVerticalBar ? .visible : .hidden, for: .bottomBar)
+        .toolbar {
+            if useVerticalBar {
+                streamVerticalBarToolbar
+            }
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    @ToolbarContentBuilder
+    private var streamVerticalBarToolbar: some ToolbarContent {
+        if store.isDrawerOpen {
+            ToolbarItem(placement: .topBarLeading) {
+                Button {
+                    withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 360, damping: 34)) {
+                        store.isDrawerOpen = false
+                    }
+                } label: {
+                    Image(systemName: "xmark")
+                }
+                .accessibilityLabel("Close navigation menu")
+            }
+            .preferDuoVerticalBar()
+        } else {
+            ToolbarItem(placement: .topBarLeading) {
+                Button(action: onToggleNavigation) {
+                    Image(systemName: "line.3.horizontal")
+                }
+                .accessibilityLabel("Open navigation menu")
+            }
+            .preferDuoVerticalBar()
+
+            if store.currentDestination != .readLater && !store.entries.isEmpty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        store.isShowingTriage = true
+                    } label: {
+                        Image(systemName: "rectangle.stack")
+                    }
+                    .tint(palette.accent)
+                    .accessibilityLabel("Open triage deck")
+                }
+                .preferDuoVerticalBar()
+            }
+
+            if store.currentDestination != .readLater {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        markReadMenuItems
+                    } label: {
+                        Image(systemName: "checkmark")
+                    }
+                    .accessibilityLabel("Mark as read menu")
+                }
+                .preferDuoVerticalBar()
+            }
+
+            ToolbarItem(placement: .bottomBar) {
+                Button {
+                    store.toggleSearch()
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                }
+                .accessibilityLabel(store.isSearchActive ? "Hide search" : "Search articles")
+            }
+            .preferDuoVerticalBar()
+
+            ToolbarItem(placement: .bottomBar) {
+                Menu {
+                    overflowMenuItems
+                } label: {
+                    Image(systemName: "ellipsis")
+                }
+                .accessibilityLabel("View options")
+            }
+            .preferDuoVerticalBar()
+        }
+    }
+    #endif
+
+    @ViewBuilder
+    private var markReadMenuItems: some View {
+        Button {
+            triggerMarkAllRead()
+        } label: {
+            Label("Mark All as Read", systemImage: "checkmark.circle")
+        }
+        Button {
+            store.requestMarkAllRead(olderThan: Date().addingTimeInterval(-24 * 3600))
+        } label: {
+            Label("Older than 1 Day", systemImage: "clock")
+        }
+        Button {
+            store.requestMarkAllRead(olderThan: Date().addingTimeInterval(-7 * 24 * 3600))
+        } label: {
+            Label("Older than 1 Week", systemImage: "calendar")
+        }
+        Divider()
+        Button {
+            Task { await store.syncAll(triggerServerRefresh: true) }
+        } label: {
+            Label("Refresh All Feeds", systemImage: "arrow.clockwise")
+        }
     }
 
     private var topHeader: some View {
@@ -105,27 +230,7 @@ struct StreamContainerView: View {
 
             if store.currentDestination != .readLater {
                 Menu {
-                    Button {
-                        triggerMarkAllRead()
-                    } label: {
-                        Label("Mark All as Read", systemImage: "checkmark.circle")
-                    }
-                    Button {
-                        store.requestMarkAllRead(olderThan: Date().addingTimeInterval(-24 * 3600))
-                    } label: {
-                        Label("Older than 1 Day", systemImage: "clock")
-                    }
-                    Button {
-                        store.requestMarkAllRead(olderThan: Date().addingTimeInterval(-7 * 24 * 3600))
-                    } label: {
-                        Label("Older than 1 Week", systemImage: "calendar")
-                    }
-                    Divider()
-                    Button {
-                        Task { await store.syncAll(triggerServerRefresh: true) }
-                    } label: {
-                        Label("Refresh All Feeds", systemImage: "arrow.clockwise")
-                    }
+                    markReadMenuItems
                 } label: {
                     Image(systemName: "checkmark")
                         .font(.system(size: isNarrow ? 15.5 : 16, weight: .semibold))
@@ -146,7 +251,21 @@ struct StreamContainerView: View {
 
     private func overflowMenu(btnW: CGFloat, btnH: CGFloat) -> some View {
         Menu {
-            Section("View Layout") {
+            overflowMenuItems
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.system(size: 16.5, weight: .semibold))
+                .foregroundStyle(palette.snippet)
+                .frame(width: btnW, height: btnH)
+                .contentShape(Rectangle())
+        }
+        .plainMenuChrome()
+        .accessibilityLabel("View options")
+    }
+
+    @ViewBuilder
+    private var overflowMenuItems: some View {
+        Section("View Layout") {
                 ForEach(FeedViewMode.allCases) { mode in
                     Button {
                         setViewMode(mode)
@@ -259,15 +378,6 @@ struct StreamContainerView: View {
                     Label("Add Feed", systemImage: "plus")
                 }
             }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 16.5, weight: .semibold))
-                .foregroundStyle(palette.snippet)
-                .frame(width: btnW, height: btnH)
-                .contentShape(Rectangle())
-        }
-        .plainMenuChrome()
-        .accessibilityLabel("View options")
     }
 
     private var searchBar: some View {

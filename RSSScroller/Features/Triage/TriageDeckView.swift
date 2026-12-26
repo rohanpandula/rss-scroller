@@ -5,6 +5,7 @@ struct TriageDeckView: View {
     @Environment(ScrollerStore.self) private var store
     @Environment(\.classicPalette) private var palette
     @Environment(\.duoLayout) private var metrics
+    @Environment(\.hasSystemVerticalBar) private var hasSystemVerticalBar
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedBucket: TriageBucket? = nil
@@ -85,7 +86,7 @@ struct TriageDeckView: View {
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
-                    if let top = queue.first {
+                    if let top = queue.first, !hasSystemVerticalBar {
                         bottomActionBar(for: top, queue: queue)
                     }
                 }
@@ -94,6 +95,7 @@ struct TriageDeckView: View {
             .background(palette.background)
             .navigationTitle("Triage")
             .inlineNavigationBarTitle()
+            .duoVerticalBarEnabled()
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Done") { dismiss() }
@@ -107,6 +109,62 @@ struct TriageDeckView: View {
                         .foregroundStyle(palette.accent)
                     }
                 }
+                #if os(iOS)
+                if hasSystemVerticalBar, !metrics.usesTabletopSplit, let top = queue.first {
+                    ToolbarItem(placement: .bottomBar) {
+                        Button {
+                            performAction(.save, on: top)
+                        } label: {
+                            Image(systemName: "bookmark.fill")
+                        }
+                        .tint(palette.accent)
+                        .accessibilityLabel("Save")
+                    }
+                    .preferDuoVerticalBar()
+
+                    ToolbarItem(placement: .bottomBar) {
+                        Button {
+                            performAction(.read, on: top)
+                        } label: {
+                            Image(systemName: "checkmark")
+                        }
+                        .accessibilityLabel("Mark read")
+                    }
+                    .preferDuoVerticalBar()
+
+                    ToolbarItem(placement: .bottomBar) {
+                        Button {
+                            performAction(.skip, on: top)
+                        } label: {
+                            Image(systemName: "xmark")
+                        }
+                        .accessibilityLabel("Skip")
+                    }
+                    .preferDuoVerticalBar()
+
+                    ToolbarItem(placement: .bottomBar) {
+                        Button {
+                            store.openArticle(top, within: queue)
+                        } label: {
+                            Image(systemName: "doc.text")
+                        }
+                        .accessibilityLabel("Open article")
+                    }
+                    .preferDuoVerticalBar()
+
+                    if store.undoBanner != nil {
+                        ToolbarItem(placement: .bottomBar) {
+                            Button {
+                                undo()
+                            } label: {
+                                Image(systemName: "arrow.uturn.backward")
+                            }
+                            .accessibilityLabel("Undo")
+                        }
+                        .preferDuoVerticalBar()
+                    }
+                }
+                #endif
             }
             .onAppear {
                 initialTotal = max(1, allUnread.count)

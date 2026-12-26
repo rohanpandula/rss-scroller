@@ -959,6 +959,14 @@ final class ScrollerStore {
 
     // MARK: - Discussions (Hacker News & Reddit Comments-First)
 
+    func cachedDiscussion(for target: DiscussionTarget) -> DiscussionThread? {
+        let key = "\(target.kind.rawValue)-\(target.itemID)"
+        guard let cached = discussionCache[key], (!cached.comments.isEmpty || cached.fallbackWeb) else {
+            return nil
+        }
+        return cached
+    }
+
     func loadDiscussion(for target: DiscussionTarget, entry: RSSEntry) async -> DiscussionThread {
         let session = sessionID
         let key = "\(target.kind.rawValue)-\(target.itemID)"

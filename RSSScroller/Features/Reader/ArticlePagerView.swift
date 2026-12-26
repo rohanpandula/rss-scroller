@@ -4,6 +4,7 @@ import SwiftUI
 struct ArticlePagerView: View {
     @Environment(ScrollerStore.self) private var store
     @Environment(\.classicPalette) private var palette
+    @Environment(\.hasSystemVerticalBar) private var hasSystemVerticalBar
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedID: Int = 0
@@ -13,6 +14,7 @@ struct ArticlePagerView: View {
     @State private var deepDiveTarget: RSSEntry?
     @State private var followNotice: String?
     @State private var videoSeekSeconds: Int? = nil
+    @State private var markReadTask: Task<Void, Never>? = nil
 
     private struct AskContext: Identifiable {
         let id = UUID()
@@ -32,11 +34,21 @@ struct ArticlePagerView: View {
     }
 
     var body: some View {
+        #if os(iOS)
+        NavigationStack {
+            pagerContent
+        }
+        #else
+        pagerContent
+        #endif
+    }
+
+    private var pagerContent: some View {
         ZStack {
             palette.background.ignoresSafeArea()
 
             VStack(spacing: 0) {
-                if chromeVisible { topBar }
+                if chromeVisible && !hasSystemVerticalBar { topBar }
                 if !entries.isEmpty {
                     #if os(iOS)
                     TabView(selection: $selectedID) {
@@ -126,7 +138,7 @@ struct ArticlePagerView: View {
                             .background(palette.accent, in: Capsule())
                             .padding(.bottom, 8)
                     }
-                    if let current = currentEntry {
+                    if let current = currentEntry, !hasSystemVerticalBar {
                         bottomBar(current)
                     }
                 }
@@ -134,8 +146,24 @@ struct ArticlePagerView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipped()
+        #if os(iOS)
+        .navigationTitle(hasSystemVerticalBar && !entries.isEmpty ? "\(currentIndex + 1) / \(entries.count)" : "")
+        .inlineNavigationBarTitle()
+        .duoVerticalBarEnabled()
+        .toolbar(hasSystemVerticalBar && chromeVisible ? .visible : .hidden, for: .navigationBar)
+        .toolbar(hasSystemVerticalBar && chromeVisible ? .visible : .hidden, for: .bottomBar)
+        .toolbar {
+            if hasSystemVerticalBar, let current = currentEntry {
+                readerVerticalBarToolbar(current)
+            }
+        }
+        #endif
         .onAppear {
             selectedID = store.activeReaderEntryID ?? entries.first?.id ?? 0
+        }
+        .onDisappear {
+            markReadTask?.cancel()
+            markReadTask = nil
         }
         .onChange(of: store.activeReaderEntryID) { _, newID in
             if let newID, newID != selectedID {
@@ -147,9 +175,15 @@ struct ArticlePagerView: View {
             store.activeReaderEntryID = newID
             chromeVisible = true
             videoSeekSeconds = nil
-            if let entry = store.allCachedEntriesByID[newID] ?? entries.first(where: { $0.id == newID }),
-               entry.isUnread {
-                store.setEntriesStatus([newID], status: .read, showUndo: false)
+            // Defer mark-read mutation slightly so horizontal page swipes stay 120Hz.
+            markReadTask?.cancel()
+            markReadTask = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(350))
+                guard !Task.isCancelled else { return }
+                if let entry = store.allCachedEntriesByID[newID] ?? entries.first(where: { $0.id == newID }),
+                   entry.isUnread {
+                    store.setEntriesStatus([newID], status: .read, showUndo: false)
+                }
             }
         }
         .sheet(item: $askTarget) { ctx in
@@ -167,6 +201,132 @@ struct ArticlePagerView: View {
                 .environment(store)
                 .environment(\.classicPalette, palette)
                 .preferredColorScheme(palette.isDark ? .dark : .light)
+        }
+    }
+
+    #if os(iOS)
+    @ToolbarContentBuilder
+    private func readerVerticalBarToolbar(_ entry: RSSEntry) -> some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) {
+            Button {
+                store.activeReaderEntryID = nil
+                dismiss()
+            } label: {
+                Image(systemName: "chevron.left")
+            }
+            .accessibilityLabel("Back to feed")
+        }
+        .preferDuoVerticalBar()
+
+        ToolbarItem(placement: .topBarTrailing) {
+            Button {
+                showTypographyPopover = true
+            } label: {
+                Image(systemName: "textformat.size")
+            }
+            .accessibilityLabel("Typography and theme")
+            .popover(isPresented: $showTypographyPopover) {
+                typographyPopover
+                    .popoverAdaptive()
+            }
+        }
+        .preferDuoVerticalBar()
+
+        ToolbarItem(placement: .bottomBar) {
+            Button {
+                store.toggleBookmark(for: entry.id)
+            } label: {
+                Image(systemName: entry.starred ? "bookmark.fill" : "bookmark")
+            }
+            .tint(entry.starred ? palette.accent : nil)
+            .accessibilityLabel(entry.starred ? "Remove bookmark" : "Save for later")
+        }
+        .preferDuoVerticalBar()
+
+        ToolbarItem(placement: .bottomBar) {
+            Button {
+                store.setEntriesStatus([entry.id], status: entry.isUnread ? .read : .unread)
+                Haptics.subtleSelection()
+            } label: {
+                Image(systemName: entry.isUnread ? "circle.fill" : "circle")
+            }
+            .tint(entry.isUnread ? palette.accent : nil)
+            .accessibilityLabel(entry.isUnread ? "Mark as read" : "Keep unread")
+        }
+        .preferDuoVerticalBar()
+
+        ToolbarItem(placement: .bottomBar) {
+            Button {
+                askTarget = AskContext(entry: entry, passage: "")
+            } label: {
+                Image(systemName: "text.magnifyingglass")
+            }
+            .accessibilityLabel(entry.isYouTubeVideo ? "Ask the video" : "Ask the article")
+        }
+        .preferDuoVerticalBar()
+
+        if !entry.isYouTubeVideo && !entry.isXPost {
+            ToolbarItem(placement: .bottomBar) {
+                Button {
+                    Task { _ = await store.fetchFullContent(for: entry.id) }
+                } label: {
+                    Image(systemName: "doc.plaintext")
+                }
+                .accessibilityLabel("Fetch full article text")
+            }
+            .preferDuoVerticalBar()
+        }
+
+        ToolbarItem(placement: .bottomBar) {
+            Menu {
+                readerMoreMenuItems(entry)
+            } label: {
+                Image(systemName: "ellipsis")
+            }
+            .accessibilityLabel("More article actions")
+        }
+        .preferDuoVerticalBar()
+    }
+    #endif
+
+    @ViewBuilder
+    private func readerMoreMenuItems(_ entry: RSSEntry) -> some View {
+        Button {
+            Task {
+                do {
+                    try await store.followStory(from: entry, trackWeb: true)
+                    showNotice("Following story updates")
+                } catch {
+                    showNotice("Could not follow story")
+                }
+            }
+        } label: {
+            Label("Follow This Story", systemImage: "pin")
+        }
+        Divider()
+        Button {
+            store.overrideTriage(entryId: entry.id, bucket: .mustRead)
+            showNotice("Boosted similar stories")
+        } label: {
+            Label("More Like This", systemImage: "hand.thumbsup")
+        }
+        Button {
+            store.overrideTriage(entryId: entry.id, bucket: .skip)
+            showNotice("Showing fewer like this")
+        } label: {
+            Label("Less Like This", systemImage: "hand.thumbsdown")
+        }
+        Divider()
+        Button {
+            deepDiveTarget = entry
+        } label: {
+            Label("Dig Deeper into \(entry.sourceTitle)", systemImage: "arrow.right.circle")
+        }
+        if let url = URL(string: entry.url) {
+            Divider()
+            ShareLink(item: url, subject: Text(entry.title)) {
+                Label("Share", systemImage: "square.and.arrow.up")
+            }
         }
     }
 
@@ -279,43 +439,7 @@ struct ArticlePagerView: View {
                 }
 
                 Menu {
-                    Button {
-                        Task {
-                            do {
-                                try await store.followStory(from: entry, trackWeb: true)
-                                showNotice("Following story updates")
-                            } catch {
-                                showNotice("Could not follow story")
-                            }
-                        }
-                    } label: {
-                        Label("Follow This Story", systemImage: "pin")
-                    }
-                    Divider()
-                    Button {
-                        store.overrideTriage(entryId: entry.id, bucket: .mustRead)
-                        showNotice("Boosted similar stories")
-                    } label: {
-                        Label("More Like This", systemImage: "hand.thumbsup")
-                    }
-                    Button {
-                        store.overrideTriage(entryId: entry.id, bucket: .skip)
-                        showNotice("Showing fewer like this")
-                    } label: {
-                        Label("Less Like This", systemImage: "hand.thumbsdown")
-                    }
-                    Divider()
-                    Button {
-                        deepDiveTarget = entry
-                    } label: {
-                        Label("Dig Deeper into \(entry.sourceTitle)", systemImage: "arrow.right.circle")
-                    }
-                    if let url = URL(string: entry.url) {
-                        Divider()
-                        ShareLink(item: url, subject: Text(entry.title)) {
-                            Label("Share", systemImage: "square.and.arrow.up")
-                        }
-                    }
+                    readerMoreMenuItems(entry)
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 17, weight: .semibold))

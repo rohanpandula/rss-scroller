@@ -125,6 +125,44 @@ extension View {
         }
         #endif
     }
+    @ViewBuilder
+    func duoVerticalBarEnabled() -> some View {
+        #if os(iOS)
+        if #available(iOS 27.1, *) {
+            self
+                .toolbarVerticalBehavior(.automatic)
+                .toolbarVerticalCompressionBehavior(.prefersToolbarItems)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
+    func duoNavigationSubtitle(_ subtitle: String) -> some View {
+        if #available(iOS 26.0, macOS 11.0, *) {
+            self.navigationSubtitle(subtitle)
+        } else {
+            self
+        }
+    }
+}
+
+extension ToolbarContent {
+    @ToolbarContentBuilder
+    func preferDuoVerticalBar() -> some ToolbarContent {
+        #if os(iOS)
+        if #available(iOS 27.1, *) {
+            self.axisBehavior(.verticalPreferred)
+        } else {
+            self
+        }
+        #else
+        self
+        #endif
+    }
 }
 
 extension ToolbarItemPlacement {
