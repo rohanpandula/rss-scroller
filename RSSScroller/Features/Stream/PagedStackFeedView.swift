@@ -2,8 +2,8 @@ import RSSScrollerCore
 import SwiftUI
 
 /// Signature classic 2.5D vertical card-stack pager.
-/// Flick up to snap forward cleanly; flick down to peel back the prior page;
-/// pull down on Page 1 to refresh; pull up past the last page to Mark All as Read.
+/// Pagination and ranking live here while interactive drag state is isolated inside
+/// `PagedStackViewport`, so 120Hz vertical swipes never re-rank or re-paginate.
 struct PagedStackFeedView: View {
     let entries: [RSSEntry]
     let viewMode: FeedViewMode
@@ -14,18 +14,9 @@ struct PagedStackFeedView: View {
     let onOpenArticle: (RSSEntry) -> Void
 
     @Environment(ScrollerStore.self) private var store
-    @Environment(\.classicPalette) private var palette
     @Environment(\.duoLayout) private var metrics
 
-    @State private var currentPage: Int = 0
-    @State private var dragY: CGFloat = 0
-    @State private var dragLockedVertical = false
-    @State private var pullThresholdFired = false
-
-    private let refreshTrigger: CGFloat = 86
-    private let markAllTrigger: CGFloat = 104
-
-    private struct PagedUnit {
+    fileprivate struct PagedUnit {
         let entries: [RSSEntry]
         let section: PageChunker.StreamSection?
         let sectionPageIndex: Int
@@ -82,8 +73,10 @@ struct PagedStackFeedView: View {
                     for section in sections {
                         let chunks = viewMode == .cards && geo.size.width < 680
                             ? PageChunker.singleColumnCardPages(
-                                entries: section.entries, height: Double(geo.size.height) - chromeReserve,
-                                density: density, isCover: metrics.formFactor == .duoCover,
+                                entries: section.entries,
+                                height: Double(geo.size.height) - chromeReserve,
+                                density: density,
+                                isCover: metrics.formFactor == .duoCover,
                                 hasImage: { store.heroImageURL(for: $0) != nil }
                             )
                             : PageChunker.paginate(entries: section.entries, pageSize: perPage)
@@ -132,116 +125,19 @@ struct PagedStackFeedView: View {
                 }
             }()
 
-            let pages = units.map(\.entries)
-            #if DEBUG
-            let desiredPage = store.debugInitialPage ?? currentPage
-            #else
-            let desiredPage = currentPage
-            #endif
-            let safePage = min(desiredPage, max(0, units.count - 1))
-
-            ZStack {
-                palette.background
-
-                if !units.isEmpty {
-                    // Underlying page (incoming next page when dragging up)
-                    if dragY < 0 && safePage + 1 < units.count {
-                        let nextUnit = units[safePage + 1]
-                        pageSurface(
-                            unit: nextUnit,
-                            hero: [],
-                            pageIndex: safePage + 1,
-                            totalPages: units.count,
-                            width: geo.size.width,
-                            height: geo.size.height
-                        )
-                        .offset(y: geo.size.height + dragY)
-                        .zIndex(2)
-                    }
-
-                    // Active current page — scales down gently in 2.5D as next page slides up over it
-                    let upProgress = dragY < 0 && safePage + 1 < units.count
-                        ? min(1, abs(dragY) / max(1, geo.size.height))
-                        : 0
-                    let currentOffsetY: CGFloat = {
-                        if dragY < 0 {
-                            if safePage + 1 < units.count { return 0 }
-                            return dragY * 0.42 // rubber-band for pull-up Mark All as Read
-                        } else if dragY > 0 {
-                            if safePage == 0 { return dragY * 0.48 } // pull-to-refresh
-                            return 0
-                        }
-                        return 0
-                    }()
-
-                    pageSurface(
-                        unit: units[safePage],
-                        hero: (!hasMagazineCover && !shouldGroupBySource && safePage == 0) ? heroSplit.highlights : [],
-                        pageIndex: safePage,
-                        totalPages: units.count,
-                        width: geo.size.width,
-                        height: geo.size.height
-                    )
-                    .scaleEffect(1.0 - upProgress * 0.045)
-                    .opacity(1.0 - upProgress * 0.28)
-                    .offset(y: currentOffsetY)
-                    .zIndex(1)
-
-                    // Incoming previous page peeling back down when dragging down on page > 0
-                    if dragY > 0 && safePage > 0 {
-                        pageSurface(
-                            unit: units[safePage - 1],
-                            hero: (!hasMagazineCover && !shouldGroupBySource && safePage - 1 == 0) ? heroSplit.highlights : [],
-                            pageIndex: safePage - 1,
-                            totalPages: units.count,
-                            width: geo.size.width,
-                            height: geo.size.height
-                        )
-                        .offset(y: -geo.size.height + dragY)
-                        .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
-                        .zIndex(3)
-                    }
-
-                    // Pull-to-refresh indicator on page 0
-                    if safePage == 0 && dragY > 12 {
-                        pullToRefreshBadge(progress: min(1, dragY / refreshTrigger))
-                            .frame(maxHeight: .infinity, alignment: .top)
-                            .padding(.top, 16)
-                            .zIndex(4)
-                    }
-
-                    // Classic pull-up to Mark All as Read circular green gauge on last page
-                    if safePage == units.count - 1 && dragY < -12 && store.preferences.pullUpToMarkAllRead && store.currentDestination != .readLater {
-                        pullUpMarkAllBadge(progress: min(1, abs(dragY) / markAllTrigger))
-                            .frame(maxHeight: .infinity, alignment: .bottom)
-                            .padding(.bottom, 58)
-                            .zIndex(4)
-                    }
-
-                    // Tappable compact page navigation bar
-                    if units.count > 1 {
-                        pageBar(current: safePage, units: units, hasCover: hasMagazineCover, grouped: shouldGroupBySource, pages: pages)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                            .padding(.bottom, 10)
-                            .zIndex(5)
-                    }
-                }
-            }
-            .contentShape(Rectangle())
-            .simultaneousGesture(verticalPageGesture(pages: pages, safePage: safePage, height: geo.size.height))
-            .onChange(of: store.currentDestination) { _, _ in
-                currentPage = 0
-                dragY = 0
-            }
-            .onChange(of: store.searchQuery) { _, _ in currentPage = 0 }
-            .onChange(of: store.preferences.sortOrder) { _, _ in currentPage = 0 }
-            .onChange(of: store.preferences.unreadOnly) { _, _ in currentPage = 0 }
-            .onChange(of: viewMode) { _, _ in
-                currentPage = 0
-            }
-            .onChange(of: density) { _, _ in
-                currentPage = 0
-            }
+            PagedStackViewport(
+                allEntries: entries,
+                units: units,
+                heroHighlights: (!hasMagazineCover && !shouldGroupBySource) ? heroSplit.highlights : [],
+                hasMagazineCover: hasMagazineCover,
+                shouldGroupBySource: shouldGroupBySource,
+                viewMode: viewMode,
+                density: density,
+                size: geo.size,
+                onRefresh: onRefresh,
+                onMarkAllRead: onMarkAllRead,
+                onOpenArticle: onOpenArticle
+            )
         }
     }
 
@@ -258,10 +154,152 @@ struct PagedStackFeedView: View {
         let rest = Array(remainder.dropFirst(firstPageSize))
         return [first] + PageChunker.paginate(entries: rest, pageSize: regularPageSize)
     }
+}
+
+/// Interactive 3-page window driven by a single continuous deck coordinate (`continuousPage`).
+/// Pre-mounts `prev`, `current`, and `next` with monotone `zIndex = Double(idx)` and stable `.id(idx)`
+/// so releasing a swipe glides the exact same view smoothly to rest with zero view-swap jump.
+private struct PagedStackViewport: View {
+    let allEntries: [RSSEntry]
+    let units: [PagedStackFeedView.PagedUnit]
+    let heroHighlights: [RSSEntry]
+    let hasMagazineCover: Bool
+    let shouldGroupBySource: Bool
+    let viewMode: FeedViewMode
+    let density: ViewDensity
+    let size: CGSize
+    let onRefresh: () async -> Void
+    let onMarkAllRead: () -> Void
+    let onOpenArticle: (RSSEntry) -> Void
+
+    @Environment(ScrollerStore.self) private var store
+    @Environment(\.classicPalette) private var palette
+    @Environment(\.duoLayout) private var metrics
+
+    @State private var currentPage: Int = 0
+    @State private var dragY: CGFloat = 0
+    @State private var dragAxis: Axis? = nil
+    @State private var dragLockBaselineY: CGFloat = 0
+    @State private var pullThresholdFired = false
+
+    private let refreshTrigger: CGFloat = 86
+    private let markAllTrigger: CGFloat = 104
+
+    var body: some View {
+        let pages = units.map(\.entries)
+        #if DEBUG
+        let desiredPage = store.debugInitialPage ?? currentPage
+        #else
+        let desiredPage = currentPage
+        #endif
+        let safePage = min(desiredPage, max(0, units.count - 1))
+        let clampedHeight = max(1, size.height)
+
+        let atTopBoundary = (safePage == 0 && dragY > 0)
+        let atBottomBoundary = (safePage == max(0, units.count - 1) && dragY < 0)
+        let effectiveDragForStack: CGFloat = (atTopBoundary || atBottomBoundary) ? 0 : dragY
+        let boundaryRubberBandY: CGFloat = {
+            if atTopBoundary { return dragY * 0.46 }
+            if atBottomBoundary { return dragY * 0.42 }
+            return 0
+        }()
+        let continuousPage = CGFloat(safePage) - (effectiveDragForStack / clampedHeight)
+
+        let windowStart = max(0, safePage - 1)
+        let windowEnd = min(units.count - 1, safePage + 1)
+        let visibleIndices: [Int] = units.isEmpty ? [] : Array(windowStart...windowEnd)
+
+        ZStack {
+            palette.background
+
+            if !units.isEmpty {
+                ForEach(visibleIndices, id: \.self) { idx in
+                    let delta = CGFloat(idx) - continuousPage
+                    let isCovered = delta < 0
+                    let coveredProgress = isCovered ? min(1.0, -delta) : 0
+                    let offsetY: CGFloat = isCovered
+                        ? 0
+                        : (delta * clampedHeight) + (idx == safePage ? boundaryRubberBandY : 0)
+                    let scale: CGFloat = isCovered ? (1.0 - coveredProgress * 0.045) : 1.0
+                    let opacity: CGFloat = isCovered ? (1.0 - coveredProgress * 0.30) : 1.0
+                    let shadowOpacity: Double = (delta > 0.002 && delta < 0.998) ? 0.28 : 0
+
+                    pageSurface(
+                        unit: units[idx],
+                        hero: idx == 0 ? heroHighlights : [],
+                        pageIndex: idx,
+                        totalPages: units.count,
+                        width: size.width,
+                        height: size.height
+                    )
+                    .scaleEffect(scale)
+                    .opacity(opacity)
+                    .offset(y: offsetY)
+                    .shadow(color: Color.black.opacity(shadowOpacity), radius: 14, y: -4)
+                    .zIndex(Double(idx))
+                    .allowsHitTesting(idx == safePage)
+                    .id(idx)
+                }
+
+                // Pull-to-refresh indicator on page 0
+                if safePage == 0 && dragY > 12 {
+                    pullToRefreshBadge(progress: min(1, dragY / refreshTrigger))
+                        .frame(maxHeight: .infinity, alignment: .top)
+                        .padding(.top, 16)
+                        .zIndex(10_000)
+                }
+
+                // Classic pull-up to Mark All as Read circular green gauge on last page
+                if safePage == units.count - 1 && dragY < -12 && store.preferences.pullUpToMarkAllRead && store.currentDestination != .readLater {
+                    pullUpMarkAllBadge(progress: min(1, abs(dragY) / markAllTrigger))
+                        .frame(maxHeight: .infinity, alignment: .bottom)
+                        .padding(.bottom, 58)
+                        .zIndex(10_000)
+                }
+
+                // Tappable compact page navigation bar
+                if units.count > 1 {
+                    pageBar(current: safePage, pages: pages)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                        .padding(.bottom, 10)
+                        .zIndex(10_001)
+                }
+            }
+        }
+        .clipped()
+        .contentShape(Rectangle())
+        .simultaneousGesture(verticalPageGesture(pages: pages, safePage: safePage, clampedHeight: clampedHeight))
+        .onChange(of: store.currentDestination) { _, _ in
+            currentPage = 0
+            dragY = 0
+            dragAxis = nil
+            dragLockBaselineY = 0
+        }
+        .onChange(of: store.searchQuery) { _, _ in
+            currentPage = 0
+            dragY = 0
+        }
+        .onChange(of: store.preferences.sortOrder) { _, _ in
+            currentPage = 0
+            dragY = 0
+        }
+        .onChange(of: store.preferences.unreadOnly) { _, _ in
+            currentPage = 0
+            dragY = 0
+        }
+        .onChange(of: viewMode) { _, _ in
+            currentPage = 0
+            dragY = 0
+        }
+        .onChange(of: density) { _, _ in
+            currentPage = 0
+            dragY = 0
+        }
+    }
 
     @ViewBuilder
     private func pageSurface(
-        unit: PagedUnit,
+        unit: PagedStackFeedView.PagedUnit,
         hero: [RSSEntry],
         pageIndex: Int,
         totalPages: Int,
@@ -304,7 +342,7 @@ struct PagedStackFeedView: View {
                     let gridColumns = Array(repeating: GridItem(.flexible(), spacing: colSpacing), count: columns)
                     LazyVGrid(columns: gridColumns, spacing: 12) {
                         ForEach(items) { entry in
-                            wrappedRow(entry: entry, pageItems: items, pageIndex: pageIndex, hideSourceName: hideSource)
+                            wrappedRow(entry: entry, pageItems: items, hideSourceName: hideSource)
                         }
                     }
                     .padding(.horizontal, 14)
@@ -313,7 +351,7 @@ struct PagedStackFeedView: View {
                     let magSpacing: CGFloat = (metrics.formFactor == .duoUnfolded) ? CGFloat(metrics.hingeGutterWidth) : 0
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: magSpacing), GridItem(.flexible(), spacing: magSpacing)], spacing: 0) {
                         ForEach(items) { entry in
-                            wrappedRow(entry: entry, pageItems: items, pageIndex: pageIndex, hideSourceName: hideSource)
+                            wrappedRow(entry: entry, pageItems: items, hideSourceName: hideSource)
                         }
                     }
                 } else if viewMode == .fullArticles, let entry = items.first {
@@ -332,7 +370,7 @@ struct PagedStackFeedView: View {
                 } else {
                     VStack(spacing: 0) {
                         ForEach(items) { entry in
-                            wrappedRow(entry: entry, pageItems: items, pageIndex: pageIndex, hideSourceName: hideSource)
+                            wrappedRow(entry: entry, pageItems: items, hideSourceName: hideSource)
                         }
                     }
                 }
@@ -379,7 +417,7 @@ struct PagedStackFeedView: View {
         .clipped()
     }
 
-    private func wrappedRow(entry: RSSEntry, pageItems: [RSSEntry], pageIndex: Int, hideSourceName: Bool = false) -> some View {
+    private func wrappedRow(entry: RSSEntry, pageItems: [RSSEntry], hideSourceName: Bool = false) -> some View {
         SwipeableArticleRow(
             entry: entry,
             onTap: { onOpenArticle(entry) },
@@ -408,49 +446,67 @@ struct PagedStackFeedView: View {
     }
 
     private func markAboveAsRead(entry: RSSEntry) {
-        guard let idx = entries.firstIndex(where: { $0.id == entry.id }) else { return }
-        let ids = entries[...idx].filter(\.isUnread).map(\.id)
+        guard let idx = allEntries.firstIndex(where: { $0.id == entry.id }) else { return }
+        let ids = allEntries[...idx].filter(\.isUnread).map(\.id)
         store.setEntriesStatus(ids, status: .read, showUndo: true, label: "Marked \(ids.count) above read")
     }
 
-    private func verticalPageGesture(pages: [[RSSEntry]], safePage: Int, height: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 14)
+    private func verticalPageGesture(pages: [[RSSEntry]], safePage: Int, clampedHeight: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 8)
             .onChanged { value in
                 let dx = value.translation.width
                 let dy = value.translation.height
-                if !dragLockedVertical {
-                    guard abs(dy) > abs(dx) * 1.25 else { return }
-                    dragLockedVertical = true
+                if dragAxis == nil {
+                    if abs(dy) > abs(dx) * 1.15 {
+                        dragAxis = .vertical
+                        dragLockBaselineY = dy
+                    } else if abs(dx) > abs(dy) * 1.15 {
+                        dragAxis = .horizontal
+                    } else {
+                        return
+                    }
                 }
-                dragY = dy
+                guard dragAxis == .vertical else { return }
+                let adjusted = max(-clampedHeight, min(clampedHeight, dy - dragLockBaselineY))
+                dragY = adjusted
 
-                if safePage == 0 && dy >= refreshTrigger && !pullThresholdFired {
+                if safePage == 0 && adjusted >= refreshTrigger && !pullThresholdFired {
                     Haptics.actionThreshold()
                     pullThresholdFired = true
-                } else if safePage == pages.count - 1 && dy <= -markAllTrigger && store.preferences.pullUpToMarkAllRead && !pullThresholdFired {
+                } else if safePage == pages.count - 1 && adjusted <= -markAllTrigger && store.preferences.pullUpToMarkAllRead && !pullThresholdFired {
                     Haptics.actionThreshold()
                     pullThresholdFired = true
                 }
             }
             .onEnded { value in
+                let wasVertical = dragAxis == .vertical
+                let baseline = dragLockBaselineY
                 defer {
-                    dragLockedVertical = false
+                    dragAxis = nil
+                    dragLockBaselineY = 0
                     pullThresholdFired = false
                 }
-                guard dragLockedVertical else {
-                    dragY = 0
+                guard wasVertical else {
+                    if dragY != 0 {
+                        withAnimation(.spring(duration: 0.28, bounce: 0.05)) {
+                            dragY = 0
+                        }
+                    }
                     return
                 }
-                let dy = value.translation.height
-                let projected = value.predictedEndTranslation.height
+                let effectiveDy = value.translation.height - baseline
+                let projected = value.predictedEndTranslation.height - baseline
+                let velocityY = value.velocity.height
 
-                if dy < 0 {
+                if effectiveDy < 0 {
                     // Moving forward to next page
-                    if safePage + 1 < pages.count && (dy < -height * 0.16 || projected < -height * 0.35) {
+                    if safePage + 1 < pages.count && (effectiveDy < -clampedHeight * 0.14 || projected < -clampedHeight * 0.30 || velocityY < -650) {
                         let passedIDs = store.preferences.autoMarkReadOnPageFlip && store.currentDestination != .readLater
                             ? PageChunker.entryIDsPassedWhenAdvancing(from: safePage, to: safePage + 1, pages: pages)
                             : []
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                        let remaining = max(60, clampedHeight - abs(effectiveDy))
+                        let initialVelocity = min(8.0, abs(velocityY) / remaining)
+                        withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 320, damping: 32, initialVelocity: initialVelocity)) {
                             currentPage = safePage + 1
                             dragY = 0
                         }
@@ -459,22 +515,24 @@ struct PagedStackFeedView: View {
                             store.setEntriesStatus(passedIDs, status: .read, showUndo: false)
                         }
                         return
-                    } else if safePage == pages.count - 1 && dy <= -markAllTrigger && store.preferences.pullUpToMarkAllRead && store.currentDestination != .readLater {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                    } else if safePage == pages.count - 1 && effectiveDy <= -markAllTrigger && store.preferences.pullUpToMarkAllRead && store.currentDestination != .readLater {
+                        withAnimation(.spring(duration: 0.28, bounce: 0.05)) {
                             dragY = 0
                         }
                         onMarkAllRead()
                         return
                     }
-                } else if dy > 0 {
-                    if safePage == 0 && dy >= refreshTrigger {
-                        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                } else if effectiveDy > 0 {
+                    if safePage == 0 && effectiveDy >= refreshTrigger {
+                        withAnimation(.spring(duration: 0.28, bounce: 0.05)) {
                             dragY = 0
                         }
                         Task { await onRefresh() }
                         return
-                    } else if safePage > 0 && (dy > height * 0.16 || projected > height * 0.35) {
-                        withAnimation(.spring(response: 0.32, dampingFraction: 0.88)) {
+                    } else if safePage > 0 && (effectiveDy > clampedHeight * 0.14 || projected > clampedHeight * 0.30 || velocityY > 650) {
+                        let remaining = max(60, clampedHeight - abs(effectiveDy))
+                        let initialVelocity = min(8.0, abs(velocityY) / remaining)
+                        withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 320, damping: 32, initialVelocity: initialVelocity)) {
                             currentPage = safePage - 1
                             dragY = 0
                         }
@@ -483,7 +541,7 @@ struct PagedStackFeedView: View {
                     }
                 }
 
-                withAnimation(.spring(response: 0.26, dampingFraction: 0.9)) {
+                withAnimation(.spring(duration: 0.28, bounce: 0.05)) {
                     dragY = 0
                 }
             }
@@ -598,7 +656,7 @@ struct PagedStackFeedView: View {
         }
     }
 
-    private func pageBar(current: Int, units: [PagedUnit], hasCover: Bool, grouped: Bool, pages: [[RSSEntry]]) -> some View {
+    private func pageBar(current: Int, pages: [[RSSEntry]]) -> some View {
         let total = units.count
         let visibleIndices: [Int] = {
             if total <= 5 { return Array(0..<total) }
@@ -607,7 +665,7 @@ struct PagedStackFeedView: View {
         }()
 
         let currentLabel: String = {
-            if hasCover && current == 0 { return "Cover" }
+            if hasMagazineCover && current == 0 { return "Cover" }
             if let sec = units[current].section { return sec.title }
             return "Page \(current + 1)"
         }()
@@ -624,11 +682,11 @@ struct PagedStackFeedView: View {
             .buttonStyle(.plain)
             .disabled(current == 0)
 
-            if grouped {
+            if shouldGroupBySource {
                 Menu {
                     ForEach(Array(units.enumerated()), id: \.offset) { idx, u in
                         let title: String = {
-                            if hasCover && idx == 0 { return "Top Stories Cover" }
+                            if hasMagazineCover && idx == 0 { return "Top Stories Cover" }
                             if let sec = u.section {
                                 let tag = sec.isTopic ? " (Topic)" : ""
                                 let pg = u.sectionPageCount > 1 ? " · \(u.sectionPageIndex + 1)/\(u.sectionPageCount)" : ""
@@ -667,7 +725,7 @@ struct PagedStackFeedView: View {
             } else {
                 ForEach(visibleIndices, id: \.self) { idx in
                     let active = idx == current
-                    let label = (hasCover && idx == 0) ? "Cover" : "\(idx + 1)"
+                    let label = (hasMagazineCover && idx == 0) ? "Cover" : "\(idx + 1)"
                     Button {
                         jumpToPage(idx, from: current, pages: pages)
                     } label: {
@@ -705,7 +763,7 @@ struct PagedStackFeedView: View {
         let passedIDs = (target > current && store.preferences.autoMarkReadOnPageFlip && store.currentDestination != .readLater)
             ? PageChunker.entryIDsPassedWhenAdvancing(from: current, to: target, pages: pages)
             : []
-        withAnimation(.spring(response: 0.3, dampingFraction: 0.88)) {
+        withAnimation(.spring(duration: 0.34, bounce: 0.05)) {
             currentPage = target
             dragY = 0
         }
