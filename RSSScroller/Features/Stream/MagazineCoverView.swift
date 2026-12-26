@@ -141,83 +141,13 @@ struct MagazineCoverView: View {
         let ytSummary = entry.youtubeVideoID.flatMap { store.youtubeSummaries[$0] }
         let mediaURL = store.heroImageURL(for: entry)
 
-        return VStack(alignment: .leading, spacing: isClosedOrNarrow ? 4 : 6) {
-            HStack(spacing: 6) {
-                Text((prediction?.score ?? 0) >= 75 ? "MUST READ" : "LEAD STORY")
-                    .font(.system(size: 9.5, weight: .heavy))
-                    .tracking(0.6)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(palette.accent, in: Capsule())
-
-                if let cluster, cluster.memberIds.count >= 2 {
-                    Text("\(cluster.memberIds.count) sources")
-                        .font(.system(size: 9.5, weight: .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 3)
-                        .background(Color.black.opacity(0.58), in: Capsule())
-                }
-
-                Spacer()
-
-                if let dur = ytSummary?.durationLabel {
-                    Text(dur)
-                        .font(.system(size: 9.5, weight: .bold))
-                        .monospacedDigit()
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 5)
-                        .padding(.vertical, 2.5)
-                        .background(Color.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 4))
-                }
-            }
-
-            Spacer(minLength: 4)
-
-            HStack(spacing: 5) {
-                FeedFaviconView(feedId: entry.feedId, fallbackTitle: entry.sourceTitle, size: 14)
-                Text(entry.sourceTitle.uppercased())
-                    .font(.system(size: 10, weight: .bold))
-                    .tracking(0.5)
-                    .foregroundStyle(Color(hex: 0x62E280))
-                    .lineLimit(1)
-                Text("· \(entry.relativeAgeString())")
-                    .font(.system(size: 10, weight: .medium))
-                    .monospacedDigit()
-                    .foregroundStyle(.white.opacity(0.78))
-                Spacer()
-            }
-
-            Text(entry.title)
-                .font(.system(size: isClosedOrNarrow ? 14.5 : 17.5, weight: .bold))
-                .foregroundStyle(.white)
-                .lineLimit(isClosedOrNarrow ? 3 : 4)
-                .minimumScaleFactor(0.84)
-                .truncationMode(.tail)
-
-            if let reason = prediction?.reason, !reason.isEmpty, !isClosedOrNarrow {
-                Text(reason)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.82))
-                    .lineLimit(1)
-            } else if !isClosedOrNarrow && !entry.snippet.isEmpty {
-                Text(entry.snippet)
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.8))
-                    .lineLimit(1)
-            }
-        }
-        .padding(isClosedOrNarrow ? 11 : 14)
-        .frame(maxWidth: .infinity, alignment: .bottomLeading)
-        .frame(height: heroHeight)
-        .background {
-            ZStack {
+        return Color.clear
+            .frame(maxWidth: .infinity)
+            .frame(height: heroHeight)
+            .overlay {
                 if let mediaURL {
                     CachedAsyncImage(url: mediaURL, contentMode: .fill, cornerRadius: 0)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipped()
+                        .allowsHitTesting(false)
                 } else {
                     LinearGradient(
                         colors: [palette.accent.opacity(0.32), palette.elevatedBackground],
@@ -225,24 +155,102 @@ struct MagazineCoverView: View {
                         endPoint: .bottomLeading
                     )
                 }
-
+            }
+            .overlay {
                 LinearGradient(
-                    colors: [
-                        Color.black.opacity(0.24),
-                        Color.black.opacity(0.38),
-                        Color.black.opacity(0.92)
+                    stops: [
+                        .init(color: Color.black.opacity(0.18), location: 0.0),
+                        .init(color: Color.black.opacity(0.56), location: 0.48),
+                        .init(color: Color.black.opacity(0.90), location: 0.80),
+                        .init(color: Color.black.opacity(0.96), location: 1.0)
                     ],
                     startPoint: .top,
                     endPoint: .bottom
                 )
             }
-        }
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(palette.hairline.opacity(0.9), lineWidth: 0.75)
-        }
-        .shadow(color: Color.black.opacity(palette.isDark ? 0.3 : 0.08), radius: 8, y: 3)
+            .overlay(alignment: .bottomLeading) {
+                VStack(alignment: .leading, spacing: isClosedOrNarrow ? 4 : 6) {
+                    HStack(spacing: 6) {
+                        Text((prediction?.score ?? 0) >= 75 ? "MUST READ" : "LEAD STORY")
+                            .font(.system(size: 9.5, weight: .heavy))
+                            .tracking(0.6)
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 3)
+                            .background(palette.accent, in: Capsule())
+
+                        if let cluster, cluster.memberIds.count >= 2 {
+                            Text("\(cluster.memberIds.count) sources")
+                                .font(.system(size: 9.5, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 3)
+                                .background(Color.black.opacity(0.58), in: Capsule())
+                        }
+
+                        Spacer()
+
+                        if let dur = ytSummary?.durationLabel {
+                            Text(dur)
+                                .font(.system(size: 9.5, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 5)
+                                .padding(.vertical, 2.5)
+                                .background(Color.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 4))
+                        }
+                    }
+
+                    Spacer(minLength: 4)
+
+                    HStack(spacing: 5) {
+                        FeedFaviconView(feedId: entry.feedId, fallbackTitle: entry.sourceTitle, size: 14)
+                        Text(entry.sourceTitle.uppercased())
+                            .font(.system(size: 10, weight: .bold))
+                            .tracking(0.5)
+                            .foregroundStyle(Color(hex: 0x62E280))
+                            .lineLimit(1)
+                        Text("· \(entry.relativeAgeString())")
+                            .font(.system(size: 10, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(.white.opacity(0.84))
+                        Spacer()
+                    }
+                    .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
+
+                    Text(entry.title)
+                        .font(.system(size: isClosedOrNarrow ? 14.5 : 17.5, weight: .bold))
+                        .foregroundStyle(.white)
+                        .lineLimit(isClosedOrNarrow ? 3 : 4)
+                        .minimumScaleFactor(0.84)
+                        .truncationMode(.tail)
+                        .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
+
+                    if let reason = prediction?.reason, !reason.isEmpty, !isClosedOrNarrow {
+                        Text(reason)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(.white.opacity(0.86))
+                            .lineLimit(1)
+                            .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
+                    } else if !isClosedOrNarrow && !entry.snippet.isEmpty {
+                        Text(entry.snippet)
+                            .font(.system(size: 12))
+                            .foregroundStyle(.white.opacity(0.84))
+                            .lineLimit(1)
+                            .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
+                    }
+                }
+                .padding(isClosedOrNarrow ? 11 : 14)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+            }
+            .clipped()
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .stroke(palette.hairline.opacity(0.9), lineWidth: 0.75)
+            }
+            .shadow(color: Color.black.opacity(palette.isDark ? 0.3 : 0.08), radius: 8, y: 3)
     }
 
     /// Full-width row layout for closed iPhone Duo cover screen: maximizes headline width & legibility.

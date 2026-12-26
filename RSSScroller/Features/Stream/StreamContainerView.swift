@@ -94,6 +94,7 @@ struct StreamContainerView: View {
                     }
                 } label: {
                     Image(systemName: "xmark")
+                        .foregroundStyle(palette.titleUnread)
                 }
                 .accessibilityLabel("Close navigation menu")
             }
@@ -102,6 +103,7 @@ struct StreamContainerView: View {
             ToolbarItem(placement: .topBarLeading) {
                 Button(action: onToggleNavigation) {
                     Image(systemName: "line.3.horizontal")
+                        .foregroundStyle(palette.titleUnread)
                 }
                 .accessibilityLabel("Open navigation menu")
             }
@@ -113,8 +115,8 @@ struct StreamContainerView: View {
                         store.isShowingTriage = true
                     } label: {
                         Image(systemName: "rectangle.stack")
+                            .foregroundStyle(palette.accent)
                     }
-                    .tint(palette.accent)
                     .accessibilityLabel("Open triage deck")
                 }
                 .preferDuoVerticalBar()
@@ -126,6 +128,7 @@ struct StreamContainerView: View {
                         markReadMenuItems
                     } label: {
                         Image(systemName: "checkmark")
+                            .foregroundStyle(palette.titleUnread)
                     }
                     .accessibilityLabel("Mark as read menu")
                 }
@@ -137,6 +140,7 @@ struct StreamContainerView: View {
                     store.toggleSearch()
                 } label: {
                     Image(systemName: "magnifyingglass")
+                        .foregroundStyle(palette.titleUnread)
                 }
                 .accessibilityLabel(store.isSearchActive ? "Hide search" : "Search articles")
             }
@@ -147,6 +151,7 @@ struct StreamContainerView: View {
                     overflowMenuItems
                 } label: {
                     Image(systemName: "ellipsis")
+                        .foregroundStyle(palette.titleUnread)
                 }
                 .accessibilityLabel("View options")
             }

@@ -3,12 +3,20 @@ import SwiftUI
 
 @main
 struct RSSScrollerApp: App {
-    @State private var store = ScrollerStore()
+    @State private var store: ScrollerStore
+    #if DEBUG
+    private let didLoadLiveAudit: Bool
+    #endif
 
     init() {
         #if DEBUG && os(macOS)
         UXAuditRunner.runIfRequested()
         #endif
+        let initialStore = ScrollerStore()
+        #if DEBUG
+        didLoadLiveAudit = LiveAuditLoader.applyIfPresent(to: initialStore)
+        #endif
+        _store = State(initialValue: initialStore)
     }
 
     var body: some Scene {
@@ -103,6 +111,11 @@ struct RSSScrollerApp: App {
                 ClassicRootShellView()
             }
             .task {
+                #if DEBUG
+                if didLoadLiveAudit {
+                    return
+                }
+                #endif
                 await store.bootstrap()
             }
             .onOpenURL { url in

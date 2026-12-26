@@ -8,6 +8,7 @@
 
 /* Begin PBXBuildFile section */
 		154B41ECB32DE9C6C9894007 /* InlineReaderPaneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B94C3C4E48D3D8524246B66 /* InlineReaderPaneView.swift */; };
+		1D791A958946AF47DE158825 /* LiveAuditLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC4370F26A703CA3D5B24FD9 /* LiveAuditLoader.swift */; };
 		353B88FA3B96D5EB52FC0F23 /* SmoothFeedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F1A5841F64B1F59BDF0E579 /* SmoothFeedView.swift */; };
 		37C70E936209650251864DFA /* ArticleDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D3B1606F042895D3C5F2A4EE /* ArticleDetailView.swift */; };
 		391B9A0C07AF1244106DB5AA /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F8E7279E53B332A540C9F1A2 /* SettingsView.swift */; };
@@ -86,6 +87,7 @@
 		B09935B42AD86D39E03C6711 /* AskArticleSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AskArticleSheet.swift; sourceTree = "<group>"; };
 		B169454E32A60C17805BC545 /* Haptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Haptics.swift; sourceTree = "<group>"; };
 		B8A97292395CE3E02CD1B358 /* UXAuditRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UXAuditRunner.swift; sourceTree = "<group>"; };
+		BC4370F26A703CA3D5B24FD9 /* LiveAuditLoader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveAuditLoader.swift; sourceTree = "<group>"; };
 		BCF234BD22E78FF8D255EDD0 /* SimilarFeedsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimilarFeedsSheet.swift; sourceTree = "<group>"; };
 		C2F430C295D13264094EC594 /* ArticleRowViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArticleRowViews.swift; sourceTree = "<group>"; };
 		C74625838F06A27872CC3D80 /* SourceDeepDiveSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceDeepDiveSheet.swift; sourceTree = "<group>"; };
@@ -260,6 +262,7 @@
 		F0E299F244EC011C226DD408 /* App */ = {
 			isa = PBXGroup;
 			children = (
+				BC4370F26A703CA3D5B24FD9 /* LiveAuditLoader.swift */,
 				8418D79ACCD0760D2F455B6B /* RSSScrollerApp.swift */,
 				E1646BDF2D9CE1735ED27649 /* ScrollerStore.swift */,
 				B8A97292395CE3E02CD1B358 /* UXAuditRunner.swift */,
@@ -389,6 +392,7 @@
 				154B41ECB32DE9C6C9894007 /* InlineReaderPaneView.swift in Sources */,
 				72276657C7C8742FFDB35820 /* KeychainService.swift in Sources */,
 				F7F970873EADDDD8A542AEDA /* LeftDrawerView.swift in Sources */,
+				1D791A958946AF47DE158825 /* LiveAuditLoader.swift in Sources */,
 				B5E01470142AACD6ED572E46 /* MagazineCoverView.swift in Sources */,
 				756D67F803CB1E5E9023DB4B /* NotificationService.swift in Sources */,
 				B91BE464A7C9E325C5ED6460 /* OrganizeFeedsView.swift in Sources */,

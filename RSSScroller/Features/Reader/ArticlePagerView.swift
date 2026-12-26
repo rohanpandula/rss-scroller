@@ -213,6 +213,7 @@ struct ArticlePagerView: View {
                 dismiss()
             } label: {
                 Image(systemName: "chevron.left")
+                    .foregroundStyle(palette.titleUnread)
             }
             .accessibilityLabel("Back to feed")
         }
@@ -223,6 +224,7 @@ struct ArticlePagerView: View {
                 showTypographyPopover = true
             } label: {
                 Image(systemName: "textformat.size")
+                    .foregroundStyle(palette.titleUnread)
             }
             .accessibilityLabel("Typography and theme")
             .popover(isPresented: $showTypographyPopover) {
@@ -237,8 +239,8 @@ struct ArticlePagerView: View {
                 store.toggleBookmark(for: entry.id)
             } label: {
                 Image(systemName: entry.starred ? "bookmark.fill" : "bookmark")
+                    .foregroundStyle(entry.starred ? palette.accent : palette.titleUnread)
             }
-            .tint(entry.starred ? palette.accent : nil)
             .accessibilityLabel(entry.starred ? "Remove bookmark" : "Save for later")
         }
         .preferDuoVerticalBar()
@@ -249,8 +251,8 @@ struct ArticlePagerView: View {
                 Haptics.subtleSelection()
             } label: {
                 Image(systemName: entry.isUnread ? "circle.fill" : "circle")
+                    .foregroundStyle(entry.isUnread ? palette.accent : palette.titleUnread)
             }
-            .tint(entry.isUnread ? palette.accent : nil)
             .accessibilityLabel(entry.isUnread ? "Mark as read" : "Keep unread")
         }
         .preferDuoVerticalBar()
@@ -260,6 +262,7 @@ struct ArticlePagerView: View {
                 askTarget = AskContext(entry: entry, passage: "")
             } label: {
                 Image(systemName: "text.magnifyingglass")
+                    .foregroundStyle(palette.titleUnread)
             }
             .accessibilityLabel(entry.isYouTubeVideo ? "Ask the video" : "Ask the article")
         }
@@ -271,6 +274,7 @@ struct ArticlePagerView: View {
                     Task { _ = await store.fetchFullContent(for: entry.id) }
                 } label: {
                     Image(systemName: "doc.plaintext")
+                        .foregroundStyle(palette.titleUnread)
                 }
                 .accessibilityLabel("Fetch full article text")
             }
@@ -282,6 +286,7 @@ struct ArticlePagerView: View {
                 readerMoreMenuItems(entry)
             } label: {
                 Image(systemName: "ellipsis")
+                    .foregroundStyle(palette.titleUnread)
             }
             .accessibilityLabel("More article actions")
         }

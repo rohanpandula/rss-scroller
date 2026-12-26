@@ -421,7 +421,8 @@ struct DiscussionReaderView: View {
     }
 
     private func commentAttributedText(_ raw: String, size: CGFloat) -> AttributedString {
-        let runs = XPostFormatter.tokenizeTweetParagraph(raw)
+        let decoded = HTMLContentParser.decodeHTMLEntities(raw)
+        let runs = XPostFormatter.tokenizeTweetParagraph(decoded)
         var combined = AttributedString()
         for run in runs {
             switch run {

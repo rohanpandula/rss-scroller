@@ -116,8 +116,8 @@ struct TriageDeckView: View {
                             performAction(.save, on: top)
                         } label: {
                             Image(systemName: "bookmark.fill")
+                                .foregroundStyle(palette.accent)
                         }
-                        .tint(palette.accent)
                         .accessibilityLabel("Save")
                     }
                     .preferDuoVerticalBar()
@@ -127,6 +127,7 @@ struct TriageDeckView: View {
                             performAction(.read, on: top)
                         } label: {
                             Image(systemName: "checkmark")
+                                .foregroundStyle(palette.titleUnread)
                         }
                         .accessibilityLabel("Mark read")
                     }
@@ -137,6 +138,7 @@ struct TriageDeckView: View {
                             performAction(.skip, on: top)
                         } label: {
                             Image(systemName: "xmark")
+                                .foregroundStyle(palette.titleUnread)
                         }
                         .accessibilityLabel("Skip")
                     }
@@ -147,6 +149,7 @@ struct TriageDeckView: View {
                             store.openArticle(top, within: queue)
                         } label: {
                             Image(systemName: "doc.text")
+                                .foregroundStyle(palette.titleUnread)
                         }
                         .accessibilityLabel("Open article")
                     }
@@ -158,6 +161,7 @@ struct TriageDeckView: View {
                                 undo()
                             } label: {
                                 Image(systemName: "arrow.uturn.backward")
+                                    .foregroundStyle(palette.titleUnread)
                             }
                             .accessibilityLabel("Undo")
                         }
