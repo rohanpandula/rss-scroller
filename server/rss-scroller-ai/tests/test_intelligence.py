@@ -594,3 +594,30 @@ def test_sponsor_ad_filter_precision():
         "https://sixcolors.com/podcast/2026/12/the-rebound-630-get-your-kvetch-in/",
         "This Week's Sponsor Obscura VPN. We discuss 27.3 updates.",
     )
+
+
+def test_x_feed_uses_full_note_tweet_and_unescapes():
+    from app.x_feed import extract_tweet_parts, _reformat_legacy_item_html
+
+    tweet = {
+        "id": "999",
+        "text": "Truncated preview...",
+        "note_tweet": {
+            "text": "&gt; quoted line &amp; more\n\nFull ending sentence https://t.co/full",
+            "entities": {
+                "urls": [{"url": "https://t.co/full", "expanded_url": "https://example.com/full"}]
+            },
+        },
+        "entities": {},
+    }
+    text, ext_links, _ = extract_tweet_parts(tweet)
+    assert text.startswith("> quoted line & more")
+    assert "Full ending sentence" in text
+    assert "Truncated preview" not in text
+    assert ext_links == ["https://example.com/full"]
+
+    legacy = "<p>&amp;gt; double escaped &amp;amp; test</p>"
+    fixed = _reformat_legacy_item_html(legacy)
+    assert "&amp;gt;" not in fixed
+    assert "&amp;amp;" not in fixed
+    assert "&gt; double escaped &amp; test" in fixed

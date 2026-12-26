@@ -261,6 +261,9 @@ public enum XPostFormatter {
         text = replacing(pattern: #"</(?:p|div|li|blockquote|h[1-6])>"#, in: text, with: "\n\n", options: [.caseInsensitive])
         text = replacing(pattern: #"<[^>]+>"#, in: text, with: "", options: [.dotMatchesLineSeparators])
         text = HTMLContentParser.decodeHTMLEntities(text)
+        if text.contains("&gt;") || text.contains("&lt;") || text.contains("&amp;") {
+            text = HTMLContentParser.decodeHTMLEntities(text)
+        }
         text = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
 

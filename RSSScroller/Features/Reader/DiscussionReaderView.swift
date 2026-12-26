@@ -24,6 +24,7 @@ struct DiscussionReaderView: View {
     @State private var thread: DiscussionThread?
     @State private var isLoading = false
     @State private var collapsedCommentIDs: Set<String> = []
+    @State private var isSelfPostCollapsed = false
     @State private var browserURL: URL?
     @State private var openedAt = Date()
     @State private var maxScrollDepth: Double = 0
@@ -79,6 +80,7 @@ struct DiscussionReaderView: View {
             didClickLink = false
             mode = .comments
             collapsedCommentIDs = []
+            isSelfPostCollapsed = false
             if let cached = store.cachedDiscussion(for: target) {
                 thread = cached
                 isLoading = false
@@ -158,9 +160,12 @@ struct DiscussionReaderView: View {
                     } label: {
                         Image(systemName: "safari")
                             .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(palette.snippet)
-                            .frame(width: 34, height: 34)
+                            .foregroundStyle(palette.titleUnread)
+                            .frame(width: 36, height: 36)
                             .background(palette.elevatedBackground, in: Circle())
+                            .overlay {
+                                Circle().stroke(palette.hairline, lineWidth: 0.75)
+                            }
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Open original article in browser")
@@ -272,22 +277,48 @@ struct DiscussionReaderView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 7) {
                     if !thread.selfText.isEmpty {
-                        VStack(alignment: .leading, spacing: 6) {
+                        VStack(alignment: .leading, spacing: isSelfPostCollapsed ? 0 : 6) {
                             HStack(spacing: 6) {
                                 Text("POST BY \(thread.author.uppercased())")
                                     .font(.system(size: 10, weight: .bold))
                                     .tracking(0.5)
                                     .foregroundStyle(palette.accent)
-                                Spacer()
+                                Spacer(minLength: 4)
+                                if isSelfPostCollapsed {
+                                    Text("+ Expand post")
+                                        .font(.system(size: 10.5, weight: .bold, design: .monospaced))
+                                        .foregroundStyle(palette.accent)
+                                        .padding(.horizontal, 7)
+                                        .padding(.vertical, 2)
+                                        .background(palette.accentSoft, in: Capsule())
+                                } else {
+                                    Text("[–]")
+                                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                                        .foregroundStyle(palette.metadata)
+                                }
                             }
-                            Text(commentAttributedText(thread.selfText, size: 14.5))
-                                .lineSpacing(4)
-                                .foregroundStyle(palette.titleUnread.opacity(0.92))
-                                .tint(palette.accent)
+                            if !isSelfPostCollapsed {
+                                Text(commentAttributedText(thread.selfText, size: 14.5))
+                                    .lineSpacing(4)
+                                    .foregroundStyle(palette.titleUnread.opacity(0.92))
+                                    .tint(palette.accent)
+                            }
                         }
-                        .padding(12)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, isSelfPostCollapsed ? 9 : 12)
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(palette.hairline.opacity(0.6), lineWidth: 0.6)
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(.easeInOut(duration: 0.16)) {
+                                isSelfPostCollapsed.toggle()
+                            }
+                            Haptics.subtleSelection()
+                        }
                         .padding(.bottom, 4)
                     }
 

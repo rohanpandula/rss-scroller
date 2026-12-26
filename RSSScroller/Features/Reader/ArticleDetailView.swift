@@ -246,7 +246,17 @@ struct ArticleDetailView: View {
 
         VStack(alignment: .leading, spacing: 12) {
             ForEach(Array(post.paragraphs.enumerated()), id: \.offset) { idx, runs in
-                let block = ArticleBlock.paragraph(id: 90_000 + idx, runs: runs)
+                let rawBlock = ArticleBlock.paragraph(id: 90_000 + idx, runs: runs)
+                let block: ArticleBlock = {
+                    if let plain = blockPlainText(rawBlock)?.trimmingCharacters(in: .whitespaces),
+                       plain.hasPrefix(">") {
+                        let quoted = String(plain.dropFirst()).trimmingCharacters(in: .whitespaces)
+                        if !quoted.isEmpty {
+                            return .blockquote(id: 90_000 + idx, text: quoted)
+                        }
+                    }
+                    return rawBlock
+                }()
                 let isHighlighted = highlightedBlockIndices.contains(idx)
                 HStack(alignment: .top, spacing: 0) {
                     if isHighlighted {

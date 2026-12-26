@@ -320,4 +320,26 @@ final class HTMLContentParserTests: XCTestCase {
         XCTAssertEqual(collapsedRoot[0].isCollapsed, true)
         XCTAssertEqual(collapsedRoot[0].hiddenDescendantCount, 3)
     }
+
+    func testXPostFormatterDecodesDoubleEscapedEntities() {
+        let xFeed = EntryFeedRef(id: 8, title: "For You on X", siteURL: "https://x.com")
+        let entry = RSSEntry(
+            id: 1482,
+            feedId: 8,
+            title: "@levelsio: Quote post",
+            url: "https://x.com/levelsio/status/2136859872591569346",
+            author: "@levelsio",
+            content: "<p><em>Your X circle · 293 likes · 3 reposts · 50 bookmarks</em></p><p>&amp;gt; the baseline position &amp;amp; reality</p>",
+            publishedAt: Date(),
+            feed: xFeed
+        )
+        let parsed = XPostFormatter.parseSinglePost(entry: entry)
+        let text = parsed.paragraphs.flatMap { $0 }.map { run -> String in
+            switch run {
+            case .plain(let s), .bold(let s), .italic(let s), .code(let s): s
+            case .link(let t, _): t
+            }
+        }.joined()
+        XCTAssertTrue(text.hasPrefix("> the baseline position & reality"))
+    }
 }

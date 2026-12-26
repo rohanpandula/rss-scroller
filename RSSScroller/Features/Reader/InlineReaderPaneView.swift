@@ -228,7 +228,7 @@ struct InlineReaderPaneView: View {
                     } label: {
                         Label("Follow This Story", systemImage: "pin")
                     }
-                    if !entry.isYouTubeVideo && !entry.isXPost {
+                    if !entry.isYouTubeVideo && !entry.isXPost && DiscussionDetector.detect(entry: entry) == nil {
                         Button {
                             Task { _ = await store.fetchFullContent(for: entry.id) }
                         } label: {

@@ -93,7 +93,7 @@ struct SwipeableArticleRow<Content: View>: View {
                 Label("Less Like This", systemImage: "hand.thumbsdown")
             }
             Divider()
-            if !entry.isYouTubeVideo && !entry.isXPost {
+            if !entry.isYouTubeVideo && !entry.isXPost && DiscussionDetector.detect(entry: entry) == nil {
                 Button {
                     onFetchFullText()
                 } label: {

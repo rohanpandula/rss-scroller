@@ -265,7 +265,7 @@ struct ArticlePagerView: View {
         }
         .preferDuoVerticalBar()
 
-        if !entry.isYouTubeVideo && !entry.isXPost {
+        if !entry.isYouTubeVideo && !entry.isXPost && DiscussionDetector.detect(entry: entry) == nil {
             ToolbarItem(placement: .bottomBar) {
                 Button {
                     Task { _ = await store.fetchFullContent(for: entry.id) }
@@ -420,7 +420,7 @@ struct ArticlePagerView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(entry.isYouTubeVideo ? "Ask the video" : "Ask the article")
 
-                if !entry.isYouTubeVideo && !entry.isXPost {
+                if !entry.isYouTubeVideo && !entry.isXPost && DiscussionDetector.detect(entry: entry) == nil {
                     Button {
                         Task { _ = await store.fetchFullContent(for: entry.id) }
                     } label: {

@@ -261,16 +261,19 @@ def _render_tweet_body_html(
 
 
 def extract_tweet_parts(tweet: dict[str, Any]) -> tuple[str, list[str], list[dict[str, str]]]:
-    """Expand t.co URLs inside tweet text, stripping self-media links and separating quoted/external links."""
-    text = str(tweet.get("text") or "").strip()
+    """Expand t.co URLs inside tweet text (preferring full note_tweet), stripping self-media links and separating quoted/external links."""
+    note_tweet = tweet.get("note_tweet") or {}
+    text = str(note_tweet.get("text") or tweet.get("text") or "").strip()
+    text = html.unescape(text)
     tweet_id = str(tweet.get("id") or "")
-    entities = tweet.get("entities") or {}
+    note_urls = (note_tweet.get("entities") or {}).get("urls") or []
+    base_urls = (tweet.get("entities") or {}).get("urls") or []
     ext_links: list[str] = []
     quoted_links: list[dict[str, str]] = []
     seen_quoted: set[str] = set()
     seen_ext: set[str] = set()
 
-    for u in entities.get("urls") or []:
+    for u in [*note_urls, *base_urls]:
         short = str(u.get("url") or "")
         expanded = str(u.get("expanded_url") or u.get("unwound_url") or "").strip()
         if not short or not expanded:
@@ -492,7 +495,7 @@ async def fetch_recent_x_posts(
     }
     posts: dict[str, dict[str, Any]] = {}
     fields = {
-        "tweet.fields": "created_at,public_metrics,author_id,entities,attachments",
+        "tweet.fields": "created_at,public_metrics,author_id,entities,attachments,note_tweet",
         "expansions": "author_id,attachments.media_keys",
         "user.fields": "username,name,public_metrics",
         "media.fields": "url,preview_image_url,type",
@@ -814,6 +817,7 @@ async def build_trending_x_items(
 def _reformat_legacy_item_html(content_html: str) -> str:
     """Clean already-cached legacy X RSS item HTML without making any X API calls."""
     out = _fix_metric_grammar(content_html)
+    out = out.replace("&amp;gt;", "&gt;").replace("&amp;lt;", "&lt;").replace("&amp;amp;", "&amp;")
     out = SELF_MEDIA_URL_RE.sub("", out)
     out = re.sub(r"<p>\s*<a\b[^>]*>\s*View on X\s*</a>\s*</p>", "", out, flags=re.I | re.S)
 

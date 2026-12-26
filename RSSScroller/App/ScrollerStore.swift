@@ -1326,7 +1326,7 @@ final class ScrollerStore {
     func fetchFullContent(for entryID: Int) async -> String? {
         if isDemoMode { return allCachedEntriesByID[entryID]?.content }
         if let existing = allCachedEntriesByID[entryID] ?? entries.first(where: { $0.id == entryID }),
-           existing.isXPost || existing.isYouTubeVideo {
+           existing.isXPost || existing.isYouTubeVideo || DiscussionDetector.detect(entry: existing) != nil {
             return existing.content
         }
         let session = sessionID
@@ -1339,7 +1339,8 @@ final class ScrollerStore {
         var extracted: String?
         if let backend = ensureBackend() {
             do {
-                let html = try await backend.fetchOriginalContent(entryId: entryID, updateContent: true)
+                // Non-destructive: never overwrite Miniflux's original RSS HTML + hero image with a failed scrape.
+                let html = try await backend.fetchOriginalContent(entryId: entryID, updateContent: false)
                 let trimmed = html.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty { extracted = trimmed }
             } catch {
@@ -1362,15 +1363,27 @@ final class ScrollerStore {
             return nil
         }
 
-        // Never downgrade structured RSS HTML to a stripped plain-text blob.
+        let extractedPlain = HTMLContentParser.extractPlainTextSnippet(html: finalText, maxLength: 100_000)
+        let extractedPlainLower = extractedPlain.lowercased()
+        let isShortStubBoilerplate = extractedPlain.count < 350 && (
+            extractedPlainLower.contains("add as a preferred source") ||
+            extractedPlainLower.contains("all rights reserved.")
+        )
+        let existingHasImg = existingHTML.range(of: "<img", options: .caseInsensitive) != nil
+        let extractedHasImg = finalText.range(of: "<img", options: .caseInsensitive) != nil
+
+        if isShortStubBoilerplate {
+            return existingHTML
+        }
+        if !existingHTML.isEmpty && extractedPlain.count <= existingPlainCount + 160 {
+            return existingHTML
+        }
+        if existingHasImg && !extractedHasImg && extractedPlain.count < existingPlainCount + 320 {
+            return existingHTML
+        }
+
+        // Convert plain-text extraction into paragraph HTML so structure is preserved.
         if !finalText.contains("<") {
-            let hasRichHTML = existingHTML.contains("<p") || existingHTML.contains("<br") || existingHTML.contains("<a ") || existingHTML.contains("<li")
-            if hasRichHTML && finalText.count <= existingPlainCount + 160 {
-                return existingHTML
-            }
-            if finalText.count <= existingPlainCount + 160 && !existingHTML.isEmpty {
-                return existingHTML
-            }
             finalText = Self.wrapPlainTextAsHTML(finalText)
         }
 
