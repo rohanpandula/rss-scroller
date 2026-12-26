@@ -50,6 +50,7 @@ struct AllDoneEmptyView: View {
                         .padding(.vertical, 12)
                         .background(palette.accent, in: Capsule())
                     }
+                    .buttonStyle(.plain)
                 }
 
                 HStack(spacing: 14) {
@@ -57,10 +58,12 @@ struct AllDoneEmptyView: View {
                         Button("Show Read Stories", action: onShowRead)
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(palette.accent)
+                            .buttonStyle(.plain)
                     }
                     Button("Refresh", action: onRefresh)
                         .font(.system(size: 14, weight: .medium))
                         .foregroundStyle(palette.metadata)
+                        .buttonStyle(.plain)
                 }
                 .padding(.top, 4)
             }

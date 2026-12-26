@@ -351,6 +351,7 @@ struct InlineReaderPaneView: View {
                             .frame(minHeight: 44)
                             .background(palette.accent, in: Capsule())
                     }
+                    .buttonStyle(.plain)
                 }
                 if !store.entries.isEmpty {
                     Button {
@@ -363,6 +364,7 @@ struct InlineReaderPaneView: View {
                             .frame(minHeight: 44)
                             .classicGlassChrome(in: Capsule(), interactive: true)
                     }
+                    .buttonStyle(.plain)
                 }
             }
             .padding(.top, 4)

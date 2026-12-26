@@ -67,6 +67,7 @@ struct ServerSetupView: View {
                             .padding(.vertical, 14)
                             .background(palette.accent, in: RoundedRectangle(cornerRadius: 12))
                         }
+                        .buttonStyle(.plain)
                         .disabled(store.isPairingInProgress || isTesting)
 
                         #if os(iOS)
@@ -80,6 +81,7 @@ struct ServerSetupView: View {
                                 .padding(.vertical, 10)
                                 .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10))
                         }
+                        .buttonStyle(.plain)
                         .disabled(store.isPairingInProgress || isTesting)
                         #endif
 
@@ -103,6 +105,8 @@ struct ServerSetupView: View {
                             .font(.system(size: 10, weight: .bold))
                             .tracking(0.8)
                             .foregroundStyle(palette.metadata)
+                            .lineLimit(1)
+                            .fixedSize()
                         Rectangle().fill(palette.metadata.opacity(0.25)).frame(height: 1)
                     }
                     .padding(.vertical, 2)
@@ -112,6 +116,7 @@ struct ServerSetupView: View {
                             Text(p.label).tag(p)
                         }
                     }
+                    .labelsHidden()
                     .pickerStyle(.segmented)
                     .onChange(of: provider) { _, newProvider in
                         baseURLString = newProvider.defaultBaseURL
@@ -127,6 +132,7 @@ struct ServerSetupView: View {
                                     Text(method.label).tag(method)
                                 }
                             }
+                            .labelsHidden()
                             .pickerStyle(.segmented)
 
                             if authMethod == .basic {
@@ -181,6 +187,7 @@ struct ServerSetupView: View {
                             .padding(.vertical, 14)
                             .background(palette.accent, in: RoundedRectangle(cornerRadius: 12))
                         }
+                        .buttonStyle(.plain)
                         .disabled(isTesting || secret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                         Button {
@@ -197,6 +204,7 @@ struct ServerSetupView: View {
                                         .stroke(palette.accent.opacity(0.45), lineWidth: 1)
                                 }
                         }
+                        .buttonStyle(.plain)
 
                         VStack(alignment: .leading, spacing: 4) {
                             Text("Self-hosting locally with Docker:")

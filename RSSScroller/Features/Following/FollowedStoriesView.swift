@@ -7,7 +7,7 @@ struct FollowedStoriesView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var isChecking = false
-    @State private var expandedStoryIDs: Set<Int> = []
+    @State private var collapsedStoryIDs: Set<Int> = []
 
     var body: some View {
         NavigationStack {
@@ -59,14 +59,14 @@ struct FollowedStoriesView: View {
     }
 
     private func storySection(_ story: FollowedStory) -> some View {
-        let isExpanded = expandedStoryIDs.contains(story.id) || !story.updates.isEmpty
+        let isExpanded = !collapsedStoryIDs.contains(story.id)
         return Section {
             Button {
                 withAnimation {
-                    if expandedStoryIDs.contains(story.id) {
-                        expandedStoryIDs.remove(story.id)
+                    if collapsedStoryIDs.contains(story.id) {
+                        collapsedStoryIDs.remove(story.id)
                     } else {
-                        expandedStoryIDs.insert(story.id)
+                        collapsedStoryIDs.insert(story.id)
                     }
                 }
             } label: {
@@ -136,8 +136,10 @@ struct FollowedStoriesView: View {
                         .contentShape(Rectangle())
                         .onTapGesture {
                             if let aid = update.articleId, store.allCachedEntriesByID[aid] != nil {
+                                dismiss()
                                 store.openArticleByID(aid)
                             } else if let url = URL(string: update.articleURL) {
+                                dismiss()
                                 store.directBrowserURL = url
                             }
                         }

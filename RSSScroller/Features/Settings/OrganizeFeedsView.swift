@@ -60,6 +60,7 @@ struct OrganizeFeedsView: View {
                                 }
                             }
                         }
+                        .buttonStyle(.plain)
                         .disabled(newCategoryTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     }
                 }
@@ -118,6 +119,7 @@ struct OrganizeFeedsView: View {
                                 }
                                 .font(.caption)
                                 .foregroundStyle(.red)
+                                .buttonStyle(.plain)
                             }
                         }
                     }

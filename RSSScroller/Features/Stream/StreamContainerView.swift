@@ -32,6 +32,7 @@ struct StreamContainerView: View {
                     Spacer()
                     Button("Dismiss") { store.errorBanner = nil }
                         .font(.system(size: 12, weight: .semibold))
+                        .buttonStyle(.plain)
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 14)
@@ -46,7 +47,7 @@ struct StreamContainerView: View {
 
                 if let undo = store.undoBanner {
                     undoToast(undo)
-                        .padding(.bottom, 16)
+                        .padding(.bottom, store.preferences.scrollMode == .pagedStack ? 58 : 16)
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
@@ -304,6 +305,7 @@ struct StreamContainerView: View {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(palette.metadata)
                 }
+                .buttonStyle(.plain)
             }
             Button("Cancel") {
                 store.searchQuery = ""
@@ -312,6 +314,7 @@ struct StreamContainerView: View {
             }
             .font(.system(size: 14, weight: .medium))
             .foregroundStyle(palette.accent)
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
@@ -378,6 +381,7 @@ struct StreamContainerView: View {
             .font(.system(size: 13, weight: .bold))
             .foregroundStyle(palette.accent)
             .frame(minHeight: 32)
+            .buttonStyle(.plain)
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 10)

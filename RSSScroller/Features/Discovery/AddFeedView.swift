@@ -48,6 +48,7 @@ struct AddFeedView: View {
                             Text(t.rawValue).tag(t)
                         }
                     }
+                    .labelsHidden()
                     .pickerStyle(.segmented)
 
                     Picker("Category", selection: $selectedCategoryId) {
@@ -74,6 +75,7 @@ struct AddFeedView: View {
                     startersSection
                 }
             }
+            .formStyle(.grouped)
             .navigationTitle("Add Content")
             .inlineNavigationBarTitle()
             .toolbar {
@@ -94,11 +96,12 @@ struct AddFeedView: View {
 
     @ViewBuilder
     private var urlOrYouTubeSections: some View {
-        Section("Website, RSS, or YouTube Channel") {
-            TextField("https://example.com or @MKBHD", text: $inputURL)
+        Section("Website, RSS, or YouTube") {
+            TextField("", text: $inputURL, prompt: Text("https://example.com or @MKBHD"))
+                .labelsHidden()
                 .urlTextInputBehavior()
                 .autocorrectionDisabled()
-            Toggle("Fetch Full Article Text (Crawler)", isOn: $fetchFullText)
+            Toggle("Fetch Full Article Text", isOn: $fetchFullText)
             Button {
                 discoverOrResolveYouTube()
             } label: {
@@ -137,7 +140,8 @@ struct AddFeedView: View {
     @ViewBuilder
     private var topicSections: some View {
         Section("Describe a Topic in Plain English") {
-            TextField("e.g. independent watchmaking, LA housing policy", text: $topicQuery)
+            TextField("", text: $topicQuery, prompt: Text("e.g. independent watchmaking, LA housing policy"))
+                .labelsHidden()
             Button {
                 searchByTopic()
             } label: {

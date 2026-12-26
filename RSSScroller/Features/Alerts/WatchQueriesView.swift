@@ -71,7 +71,7 @@ struct WatchQueriesView: View {
                                     .foregroundStyle(palette.snippet)
                                     .buttonStyle(.borderless)
                                     Spacer()
-                                    Text("\(q.hitCount) hits")
+                                    Text("\(q.hitCount) \(q.hitCount == 1 ? "hit" : "hits")")
                                         .font(.caption)
                                         .monospacedDigit()
                                         .foregroundStyle(palette.metadata)
@@ -124,8 +124,10 @@ struct WatchQueriesView: View {
                             .contentShape(Rectangle())
                             .onTapGesture {
                                 if let aid = hit.articleId, store.allCachedEntriesByID[aid] != nil {
+                                    dismiss()
                                     store.openArticleByID(aid)
                                 } else if let url = URL(string: hit.articleURL) {
+                                    dismiss()
                                     store.directBrowserURL = url
                                 }
                             }
@@ -159,11 +161,11 @@ struct WatchQueriesView: View {
     private func createQuery() {
         let trimmed = newQueryText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
-        newQueryText = ""
         errorMessage = nil
         Task {
             do {
                 try await store.createWatchQuery(text: trimmed, sensitivity: newSensitivity, includeWeb: newIncludeWeb)
+                newQueryText = ""
                 Haptics.markAllSuccess()
             } catch {
                 errorMessage = error.localizedDescription

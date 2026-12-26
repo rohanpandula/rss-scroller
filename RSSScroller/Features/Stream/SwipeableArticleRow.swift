@@ -96,41 +96,63 @@ struct SwipeableArticleRow<Content: View>: View {
     private var actionBackdrop: some View {
         if offsetX < -4 {
             let isLong = offsetX <= longLeftThreshold
-            HStack {
-                Spacer()
-                HStack(spacing: 6) {
-                    if isLong {
-                        Text("Page Read")
-                            .font(.system(size: 12, weight: .bold))
-                        Image(systemName: "checkmark.circle.fill")
-                            .font(.system(size: 19, weight: .bold))
-                    } else {
-                        Image(systemName: entry.isUnread ? "checkmark" : "arrow.uturn.backward")
-                            .font(.system(size: 17, weight: .bold))
+            let action = isLong ? store.preferences.swipeLeftLong : store.preferences.swipeLeftShort
+            if action != .none {
+                let armed = isLong || offsetX <= shortLeftThreshold
+                HStack {
+                    Spacer()
+                    HStack(spacing: 6) {
+                        if armed {
+                            Text(backdropLabel(for: action))
+                                .font(.system(size: 12, weight: .bold))
+                        }
+                        Image(systemName: backdropIcon(for: action))
+                            .font(.system(size: isLong ? 19 : 17, weight: .bold))
                     }
+                    .foregroundStyle(.white)
+                    .padding(.trailing, 20)
                 }
-                .foregroundStyle(.white)
-                .padding(.trailing, 20)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(armed ? palette.accent.opacity(isLong ? 1.0 : 0.88) : palette.metadata.opacity(0.55))
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(isLong ? palette.accent : (offsetX <= shortLeftThreshold ? palette.accent.opacity(0.88) : palette.metadata.opacity(0.55)))
         } else if offsetX > 4 {
-            let armed = offsetX >= rightThreshold
-            HStack {
-                HStack(spacing: 6) {
-                    Image(systemName: entry.starred ? "bookmark.slash.fill" : "bookmark.fill")
-                        .font(.system(size: 17, weight: .bold))
-                    if armed {
-                        Text(entry.starred ? "Unsave" : "Save")
-                            .font(.system(size: 12, weight: .bold))
+            let action = store.preferences.swipeRight
+            if action != .none {
+                let armed = offsetX >= rightThreshold
+                HStack {
+                    HStack(spacing: 6) {
+                        Image(systemName: backdropIcon(for: action))
+                            .font(.system(size: 17, weight: .bold))
+                        if armed {
+                            Text(backdropLabel(for: action))
+                                .font(.system(size: 12, weight: .bold))
+                        }
                     }
+                    .foregroundStyle(.white)
+                    .padding(.leading, 20)
+                    Spacer()
                 }
-                .foregroundStyle(.white)
-                .padding(.leading, 20)
-                Spacer()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(armed ? palette.accent : palette.metadata.opacity(0.55))
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(armed ? palette.accent : palette.metadata.opacity(0.55))
+        }
+    }
+
+    private func backdropLabel(for action: SwipeActionType) -> String {
+        switch action {
+        case .toggleRead: entry.isUnread ? "Read" : "Unread"
+        case .markPageRead: "Page Read"
+        case .toggleSaveForLater: entry.starred ? "Unsave" : "Save"
+        case .none: ""
+        }
+    }
+
+    private func backdropIcon(for action: SwipeActionType) -> String {
+        switch action {
+        case .toggleRead: entry.isUnread ? "checkmark" : "arrow.uturn.backward"
+        case .markPageRead: "checkmark.circle.fill"
+        case .toggleSaveForLater: entry.starred ? "bookmark.slash.fill" : "bookmark.fill"
+        case .none: ""
         }
     }
 

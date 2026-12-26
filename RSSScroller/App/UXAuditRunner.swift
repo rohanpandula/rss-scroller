@@ -29,6 +29,7 @@ enum UXAuditRunner {
         let initialEntriesByID = store.allCachedEntriesByID
         let initialScores = store.triageScores
         let initialCounters = store.counters
+        let initialClusters = store.clusters
 
         let closedSize = CGSize(width: 352, height: 610)
         let closedMetrics = DuoLayoutMetrics.derive(
@@ -61,6 +62,11 @@ enum UXAuditRunner {
             store.activeReaderEntryID = nil
             store.deepDiveEntry = nil
             store.debugInitialPage = nil
+            store.expandedClusterIDs = []
+            store.errorBanner = nil
+            store.undoBanner = nil
+            store.isSearchActive = false
+            store.searchQuery = ""
             store.currentDestination = .today
             store.preferences.themeMode = .dark
             store.preferences.defaultView = .magazine
@@ -73,6 +79,7 @@ enum UXAuditRunner {
             store.allCachedEntriesByID = initialEntriesByID
             store.triageScores = initialScores
             store.counters = initialCounters
+            store.clusters = initialClusters
             store.entries = Array(initialEntriesByID.values).sorted { $0.publishedAt > $1.publishedAt }
         }
 
@@ -217,6 +224,89 @@ enum UXAuditRunner {
             store.activeReaderEntries = collapsed
         }
         snapShell("open-06-split-title-only.png", size: openSize, metrics: openMetrics)
+
+        // ===== Extended QA Suite: Every Remaining Feature & State =====
+        resetStore()
+        snapView("closed-13-followed-stories.png", view: FollowedStoriesView(), size: closedSize, metrics: closedMetrics)
+
+        resetStore()
+        snapView("closed-14-watch-queries.png", view: WatchQueriesView(), size: closedSize, metrics: closedMetrics)
+
+        resetStore()
+        snapView("closed-15-add-feed.png", view: AddFeedView(), size: closedSize, metrics: closedMetrics)
+
+        resetStore()
+        snapView("closed-16-organize-feeds.png", view: OrganizeFeedsView(), size: closedSize, metrics: closedMetrics)
+
+        resetStore()
+        snapView("closed-17-server-setup.png", view: ServerSetupView(), size: closedSize, metrics: closedMetrics)
+
+        resetStore()
+        if let vergeEntry = store.entries.first(where: { $0.feedId == 1 }) {
+            snapView(
+                "closed-18-ask-article.png",
+                view: AskArticleSheet(
+                    entry: vergeEntry,
+                    initialPassage: "Once you stop feeling a trench under your thumb when swiping across columns, the split-screen metaphor clicks immediately."
+                ),
+                size: closedSize,
+                metrics: closedMetrics
+            )
+        }
+
+        resetStore()
+        store.expandedClusterIDs = ["cluster-matter-15"]
+        store.currentDestination = .feed(id: 1, title: "The Verge")
+        store.entries = Array(store.allCachedEntriesByID.values)
+            .filter { $0.feedId == 1 }
+            .sorted { $0.publishedAt > $1.publishedAt }
+        store.debugInitialPage = 0
+        snapShell("closed-19-expanded-cluster.png", size: closedSize, metrics: closedMetrics)
+
+        resetStore()
+        store.entries = []
+        snapShell("closed-20-all-done-empty.png", size: closedSize, metrics: closedMetrics)
+
+        resetStore()
+        store.isSearchActive = true
+        store.searchQuery = "foldable"
+        store.errorBanner = "Offline: showing cached stories"
+        store.undoBanner = UndoBannerState(message: "Marked 3 stories read", entryIDs: [], previousStatuses: [:])
+        store.debugInitialPage = 1
+        snapShell("closed-21-search-undo-error.png", size: closedSize, metrics: closedMetrics)
+
+        resetStore()
+        store.errorBanner = nil
+        store.undoBanner = nil
+        store.isSearchActive = false
+        store.searchQuery = ""
+        store.activeReaderEntryID = nil
+        store.debugInitialPage = 0
+        snapShell("open-07-empty-reader-pane.png", size: openSize, metrics: openMetrics)
+
+        resetStore()
+        snapView("open-08-followed-stories.png", view: FollowedStoriesView(), size: openSize, metrics: openMetrics)
+
+        resetStore()
+        snapView("open-09-watch-queries.png", view: WatchQueriesView(), size: openSize, metrics: openMetrics)
+
+        resetStore()
+        let tabletopSize = CGSize(width: 780, height: 420)
+        let tabletopMetrics = DuoLayoutMetrics.derive(
+            width: Double(tabletopSize.width),
+            height: Double(tabletopSize.height),
+            isCompactWidth: false,
+            isCompactHeight: true,
+            isPadIdiom: false,
+            isMacIdiom: false,
+            hingeStatus: .partiallyOpen,
+            hingeAngleRadians: .pi / 2
+        )
+        if let vergeEntry = store.entries.first(where: { $0.feedId == 1 }) {
+            store.activeReaderEntryID = vergeEntry.id
+            store.activeReaderEntries = collapsed
+        }
+        snapShell("tabletop-01-reader.png", size: tabletopSize, metrics: tabletopMetrics)
 
         print("UX_AUDIT_COMPLETE: \(outDir.path)")
         Foundation.exit(0)
@@ -562,7 +652,36 @@ enum UXAuditRunner {
         store.triageScores = scores
         store.counters = FeedCounters(unreads: unreads)
         store.lastSyncDate = now
-        store.unreadStoryUpdatesCount = 2
+        store.followedStories = [
+            FollowedStory(
+                id: 1,
+                title: "Matter 1.5 camera streaming & Thread 1.4 rollout",
+                seedArticleId: 1002,
+                trackWeb: true,
+                updates: [
+                    StoryUpdate(id: 10, storyId: 1, articleId: 6001, articleTitle: "Aqara ships Thread 1.4 contact sensor", articleURL: "https://homekitnews.com/aqara-thread-sensor", sourceTitle: "HomeKit News", summaryOneLine: "Aqara confirmed local HA triggers ship in firmware 1.4 without cloud relay.", isRead: false),
+                    StoryUpdate(id: 11, storyId: 1, articleId: 1002, articleTitle: "Matter 1.5 adds native camera streaming", articleURL: "https://theverge.com/2026/12/matter-15-cameras", sourceTitle: "The Verge", summaryOneLine: "CSA finalized local WebRTC spec for low-latency battery doorbells.", isRead: true)
+                ],
+                unreadCount: 1
+            ),
+            FollowedStory(
+                id: 2,
+                title: "Sony 35mm f/1.2 GM II launch timeline",
+                seedArticleId: 3001,
+                trackWeb: false,
+                updates: [],
+                unreadCount: 0
+            )
+        ]
+        store.watchQueries = [
+            WatchQuery(id: 1, queryText: "Mercedes MB.DRIVE ASSIST PRO pricing or Early Access", sensitivity: .balanced, includeWeb: true, muted: false, hitCount: 3, unreadCount: 1),
+            WatchQuery(id: 2, queryText: "Nikon Z6 III firmware film grain", sensitivity: .broad, includeWeb: false, muted: true, hitCount: 1, unreadCount: 0)
+        ]
+        store.watchHits = [
+            WatchHit(id: 101, queryId: 2, articleId: 3002, articleTitle: "Nikon Z6 III firmware 2.1 adds custom film-grain profiles and improved eye-detect AF", articleURL: "https://nikonrumors.com/z6iii-fw21", sourceTitle: "Nikon Rumors", reasonOneLine: "Covers Nikon Z6 III firmware 2.1 adding custom film-grain profiles.", confidence: 0.92, isRead: false),
+            WatchHit(id: 102, queryId: 1, articleId: 4001, articleTitle: "iOS 27.2 beta refines dual-display continuity", articleURL: "https://9to5mac.com/2026/12/ios-27-2-beta", sourceTitle: "9to5Mac", reasonOneLine: "Semantic match on driver/display software preview release notes.", confidence: 0.74, isRead: true)
+        ]
+        store.unreadStoryUpdatesCount = 1
         store.unreadWatchHitsCount = 1
         return store
     }

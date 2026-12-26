@@ -11,6 +11,7 @@ struct TabletopReaderView: View {
     @State private var askContext: AskTarget?
     @State private var browserURL: URL?
     @State private var followNotice: String?
+    @State private var videoSeekSeconds: Int? = nil
 
     private struct AskTarget: Identifiable {
         let id = UUID()
@@ -42,17 +43,28 @@ struct TabletopReaderView: View {
             Group {
                 if let entry = currentEntry {
                     if let vid = entry.youtubeVideoID {
-                        YouTubeEmbedView(videoID: vid)
+                        YouTubeEmbedView(videoID: vid, seekSeconds: videoSeekSeconds)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(Color.black)
                     } else if store.activeReaderEntryID != nil {
-                        ArticleDetailView(
-                            entry: entry,
-                            onTapContent: {},
-                            onAskPassage: { passage in
-                                askContext = AskTarget(entry: entry, passage: passage)
-                            }
-                        )
+                        if let discussion = DiscussionDetector.detect(entry: entry) {
+                            DiscussionReaderView(
+                                entry: entry,
+                                target: discussion,
+                                onTapContent: {},
+                                onAskPassage: { passage in
+                                    askContext = AskTarget(entry: entry, passage: passage)
+                                }
+                            )
+                        } else {
+                            ArticleDetailView(
+                                entry: entry,
+                                onTapContent: {},
+                                onAskPassage: { passage in
+                                    askContext = AskTarget(entry: entry, passage: passage)
+                                }
+                            )
+                        }
                     } else {
                         focusedCardDisplay(entry)
                     }
@@ -94,9 +106,14 @@ struct TabletopReaderView: View {
             }
         }
         .sheet(item: $askContext) { target in
-            AskArticleSheet(entry: target.entry, initialPassage: target.passage)
-                .environment(store)
-                .environment(\.classicPalette, palette)
+            AskArticleSheet(
+                entry: target.entry,
+                initialPassage: target.passage,
+                onSeekVideo: target.entry.isYouTubeVideo ? { sec in videoSeekSeconds = sec } : nil
+            )
+            .environment(store)
+            .environment(\.classicPalette, palette)
+            .preferredColorScheme(palette.isDark ? .dark : .light)
         }
         .sheet(item: Binding(
             get: { browserURL.map(IdentifiableURL.init(url:)) },
@@ -104,6 +121,9 @@ struct TabletopReaderView: View {
         )) { wrapped in
             SafariView(url: wrapped.url, entersReaderIfAvailable: store.preferences.safariReaderMode, accentColor: palette.accent)
                 .ignoresSafeArea()
+        }
+        .onChange(of: store.activeReaderEntryID) { _, _ in
+            videoSeekSeconds = nil
         }
     }
 

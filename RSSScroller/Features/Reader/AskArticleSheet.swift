@@ -107,6 +107,7 @@ struct AskArticleSheet: View {
                                 .font(.system(size: 30))
                                 .foregroundStyle(question.trimmingCharacters(in: .whitespaces).isEmpty ? palette.metadata : palette.accent)
                         }
+                        .buttonStyle(.plain)
                         .disabled(isAsking || question.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
 
