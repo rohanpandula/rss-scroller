@@ -145,4 +145,84 @@ final class HTMLContentParserTests: XCTestCase {
         XCTAssertEqual(vergeEntry.feedHost, "theverge.com")
         XCTAssertFalse(vergeEntry.isExternalAggregatorLink)
     }
+
+    func testXPostFormatterHandlesSmashedLegacyPayload() {
+        let xFeed = EntryFeedRef(id: 8, title: "For You on X", siteURL: "https://x.com")
+        let smashed = "Your X circle · Matches topics you save · 14 likes · 1 reposts · 3 bookmarks Finally got @buk57 @ https://fly.pieter.com 😂 https://x.com/levelsio/status/2136891322493776084/video/1 https://twitter.com/levelsio/status/2136856156303917226 https://fly.pieter.com View on X"
+        let entry = RSSEntry(
+            id: 7701,
+            feedId: 8,
+            title: "@levelsio: Finally got @buk57 @ 😂",
+            url: "https://x.com/levelsio/status/2136891322493776084",
+            author: "@levelsio",
+            content: smashed,
+            publishedAt: Date(),
+            feed: xFeed
+        )
+
+        XCTAssertTrue(entry.isXPost)
+        XCTAssertFalse(entry.isXCluster)
+
+        let parsed = XPostFormatter.parseSinglePost(entry: entry)
+        XCTAssertEqual(parsed.handle, "@levelsio")
+        XCTAssertEqual(parsed.reason, "Your X circle · Matches topics you save")
+        XCTAssertEqual(parsed.metrics, XPostMetrics(likes: "14", reposts: "1", bookmarks: "3"))
+        XCTAssertEqual(parsed.quotedPosts.count, 1)
+        XCTAssertEqual(parsed.quotedPosts.first?.handle, "@levelsio")
+        XCTAssertEqual(parsed.quotedPosts.first?.url.absoluteString, "https://x.com/levelsio/status/2136856156303917226")
+        XCTAssertTrue(parsed.externalLinks.isEmpty)
+
+        let joinedText = parsed.paragraphs.flatMap { $0 }.map { run -> String in
+            switch run {
+            case .plain(let s), .bold(let s), .italic(let s), .code(let s): s
+            case .link(let text, _): text
+            }
+        }.joined()
+        XCTAssertFalse(joinedText.contains("/video/1"))
+        XCTAssertFalse(joinedText.contains("twitter.com/levelsio/status"))
+        XCTAssertFalse(joinedText.contains("View on X"))
+        XCTAssertEqual(joinedText.components(separatedBy: "fly.pieter.com").count - 1, 1)
+        XCTAssertTrue(parsed.paragraphs.flatMap { $0 }.contains(.link(text: "fly.pieter.com", url: URL(string: "https://fly.pieter.com")!)))
+        XCTAssertTrue(parsed.paragraphs.flatMap { $0 }.contains(.bold("@buk57")))
+    }
+
+    func testXPostFormatterCleansClusterHTML() {
+        let raw = """
+        <p><em>Your X circle · Matches topics you save</em></p>
+        <ul>
+        <li><a href="https://x.com/levelsio/status/1"><strong>@levelsio</strong></a>: First line
+
+        Second line https://x.com/levelsio/status/1/video/1 https://twitter.com/other/status/222 https://particle.ai/ <em>(185 likes · 1 reposts · 1 bookmarks)</em><br/><a href="https://particle.ai/">https://particle.ai/</a></li>
+        </ul>
+        """
+        let cleaned = XPostFormatter.cleanClusterHTML(raw)
+        XCTAssertFalse(cleaned.contains("/video/1"))
+        XCTAssertTrue(cleaned.contains("1 repost"))
+        XCTAssertFalse(cleaned.contains("1 reposts"))
+        XCTAssertTrue(cleaned.contains("1 bookmark"))
+        XCTAssertFalse(cleaned.contains("1 bookmarks"))
+        XCTAssertTrue(cleaned.contains("Quoted @other"))
+        XCTAssertTrue(cleaned.contains("<br/><br/>"))
+        XCTAssertEqual(cleaned.components(separatedBy: "particle.ai").count - 1, 1)
+    }
+
+    func testPlainTextAndHTMLAutoLinkifyBareURLs() {
+        let blocks = HTMLContentParser.parseArticleBlocks(html: "Try https://example.com/docs today.\n\nSecond paragraph.")
+        XCTAssertEqual(blocks.count, 2)
+        if case .paragraph(_, let runs) = blocks[0] {
+            XCTAssertTrue(runs.contains(.link(text: "example.com/docs", url: URL(string: "https://example.com/docs")!)))
+        } else {
+            XCTFail("Expected paragraph with linkified URL")
+        }
+    }
+
+    func testSnippetStripsXBoilerplateAndMediaURLs() {
+        let xHTML = "<p><em>Your X circle · Matches topics you save · 14 likes · 1 reposts · 3 bookmarks</em></p><p>Finally got @buk57 @ https://fly.pieter.com 😂 https://x.com/levelsio/status/2136891322493776084/video/1 https://twitter.com/levelsio/status/2136856156303917226</p><p><a href=\"https://x.com/levelsio/status/2136891322493776084\">View on X</a></p>"
+        let snippet = HTMLContentParser.extractPlainTextSnippet(html: xHTML, maxLength: 200)
+        XCTAssertFalse(snippet.contains("Your X circle"))
+        XCTAssertFalse(snippet.contains("bookmarks"))
+        XCTAssertFalse(snippet.contains("/video/1"))
+        XCTAssertFalse(snippet.contains("View on X"))
+        XCTAssertTrue(snippet.contains("Finally got @buk57"))
+    }
 }

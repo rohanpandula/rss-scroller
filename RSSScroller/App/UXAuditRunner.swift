@@ -308,6 +308,28 @@ enum UXAuditRunner {
         }
         snapShell("tabletop-01-reader.png", size: tabletopSize, metrics: tabletopMetrics)
 
+        // ===== X Post & Cluster Formatting Verification =====
+        resetStore()
+        if let xEntry = store.entries.first(where: { $0.id == 7001 }) {
+            store.activeReaderEntryID = xEntry.id
+            store.activeReaderEntries = collapsed
+            snapView("closed-22-x-post-reader.png", view: ArticlePagerView(), size: closedSize, metrics: closedMetrics)
+        }
+
+        resetStore()
+        if let xCluster = store.entries.first(where: { $0.id == 7002 }) {
+            store.activeReaderEntryID = xCluster.id
+            store.activeReaderEntries = collapsed
+            snapView("closed-23-x-cluster-reader.png", view: ArticlePagerView(), size: closedSize, metrics: closedMetrics)
+        }
+
+        resetStore()
+        if let xEntry = store.entries.first(where: { $0.id == 7001 }) {
+            store.activeReaderEntryID = xEntry.id
+            store.activeReaderEntries = collapsed
+            snapShell("open-10-x-post-reader.png", size: openSize, metrics: openMetrics)
+        }
+
         print("UX_AUDIT_COMPLETE: \(outDir.path)")
         Foundation.exit(0)
     }
@@ -629,11 +651,45 @@ enum UXAuditRunner {
             heroURL: seedHero("hk-6001", title: "THREAD", c1: NSColor(srgbRed: 0.14, green: 0.56, blue: 0.34, alpha: 1), c2: NSColor(srgbRed: 0.06, green: 0.12, blue: 0.09, alpha: 1))
         )
 
-        // For You on X (AI)
-        let xRef = EntryFeedRef(id: 8, title: "For You on X (AI)", siteURL: "https://x.com", categoryTitle: "Tech & AI")
+        // For You on X (single smashed legacy post + multi-voice cluster)
+        let xRef = EntryFeedRef(id: 8, title: "For You on X", siteURL: "https://x.com", categoryTitle: "Tech & AI")
         addEntry(
-            RSSEntry(id: 7001, feedId: 8, title: "Benchmarks comparing FP8 speculative decoding throughput on single-node rigs", url: "https://x.com/i/status/1870001", author: "@karpathy", content: "<p>Short thread breaking down memory-bound vs compute-bound regimes for draft models under 4B parameters.</p>", publishedAt: now.addingTimeInterval(-2200), readingTime: 2, feed: xRef),
-            score: 87, bucket: .mustRead, reason: "Breakout AI post on X"
+            RSSEntry(
+                id: 7001,
+                feedId: 8,
+                title: "@levelsio: Finally got @buk57 @ 😂",
+                url: "https://x.com/levelsio/status/2136891322493776084",
+                author: "@levelsio",
+                content: "Your X circle · Matches topics you save · 14 likes · 1 reposts · 3 bookmarks Finally got @buk57 @ https://fly.pieter.com 😂 https://x.com/levelsio/status/2136891322493776084/video/1 https://twitter.com/levelsio/status/2136856156303917226 https://fly.pieter.com View on X",
+                publishedAt: now.addingTimeInterval(-2200),
+                readingTime: 1,
+                feed: xRef
+            ),
+            score: 87, bucket: .mustRead, reason: "Your X circle",
+            heroURL: seedHero("x-7001", title: "FLY.PIETER", c1: NSColor(srgbRed: 0.14, green: 0.30, blue: 0.42, alpha: 1), c2: NSColor(srgbRed: 0.04, green: 0.07, blue: 0.11, alpha: 1))
+        )
+        addEntry(
+            RSSEntry(
+                id: 7002,
+                feedId: 8,
+                title: "3 voices: Open-source AI agents slash coding costs",
+                url: "https://x.com/levelsio/status/2136754590418903187",
+                author: "@levelsio, @garrytan, @emollick",
+                content: """
+                <p><em>Your X circle · Matches topics you save</em></p>
+                <p><strong>Developers are migrating to smaller open models that offer much lower latency and cost than proprietary APIs.</strong></p>
+                <ul>
+                <li><a href="https://x.com/levelsio/status/2136754590418903187"><strong>@levelsio</strong></a>: 21 months of AI progress! https://x.com/levelsio/status/2136754590418903187/video/1 https://twitter.com/levelsio/status/2136749025026326593 <em>(914 likes · 1 reposts · 117 bookmarks)</em></li>
+                <li><a href="https://x.com/garrytan/status/2136208634954789360"><strong>@garrytan</strong></a>: Moved 89 of 146 scheduled agents to open weights.
+
+                Efficient frontier for intelligence per dollar is here. https://particle.ai/ https://x.com/garrytan/status/2136208634954789360/photo/1 <em>(458 likes · 29 reposts · 1 bookmarks)</em><br/><a href="https://particle.ai/">https://particle.ai/</a></li>
+                </ul>
+                """,
+                publishedAt: now.addingTimeInterval(-3100),
+                readingTime: 2,
+                feed: xRef
+            ),
+            score: 91, bucket: .mustRead, reason: "Trending cluster on X"
         )
 
         // Dedupe cluster (The Verge 1002 + HomeKit News 6001)

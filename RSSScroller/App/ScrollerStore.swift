@@ -1298,9 +1298,16 @@ final class ScrollerStore {
 
     func fetchFullContent(for entryID: Int) async -> String? {
         if isDemoMode { return allCachedEntriesByID[entryID]?.content }
+        if let existing = allCachedEntriesByID[entryID] ?? entries.first(where: { $0.id == entryID }),
+           existing.isXPost || existing.isYouTubeVideo {
+            return existing.content
+        }
         let session = sessionID
         isFetchingFullText = true
         defer { if session == sessionID { isFetchingFullText = false } }
+
+        let existingHTML = allCachedEntriesByID[entryID]?.content ?? ""
+        let existingPlainCount = HTMLContentParser.extractPlainTextSnippet(html: existingHTML, maxLength: 100_000).count
 
         var extracted: String?
         if let backend = ensureBackend() {
@@ -1316,16 +1323,30 @@ final class ScrollerStore {
         guard session == sessionID else { return nil }
         if (extracted?.count ?? 0) < 400, let ai = makeAIClient() {
             if let serverText = try? await ai.fetchExtractedFullText(entryId: entryID),
+               !serverText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                serverText.count > (extracted?.count ?? 0) {
                 extracted = serverText
             }
         }
 
         guard session == sessionID else { return nil }
-        guard let finalText = extracted, !finalText.isEmpty else {
+        guard var finalText = extracted?.trimmingCharacters(in: .whitespacesAndNewlines), !finalText.isEmpty else {
             errorBanner = "Could not extract full article text."
             return nil
         }
+
+        // Never downgrade structured RSS HTML to a stripped plain-text blob.
+        if !finalText.contains("<") {
+            let hasRichHTML = existingHTML.contains("<p") || existingHTML.contains("<br") || existingHTML.contains("<a ") || existingHTML.contains("<li")
+            if hasRichHTML && finalText.count <= existingPlainCount + 160 {
+                return existingHTML
+            }
+            if finalText.count <= existingPlainCount + 160 && !existingHTML.isEmpty {
+                return existingHTML
+            }
+            finalText = Self.wrapPlainTextAsHTML(finalText)
+        }
+
         if var existing = allCachedEntriesByID[entryID] {
             existing.content = finalText
             allCachedEntriesByID[entryID] = existing
@@ -1334,6 +1355,21 @@ final class ScrollerStore {
         if let rIdx = activeReaderEntries.firstIndex(where: { $0.id == entryID }) { activeReaderEntries[rIdx].content = finalText }
         await persistSnapshot()
         return finalText
+    }
+
+    private static func wrapPlainTextAsHTML(_ plainText: String) -> String {
+        let escaped = plainText
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        let paragraphs = escaped
+            .components(separatedBy: "\n\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+        if paragraphs.isEmpty { return escaped }
+        return paragraphs.map { "<p>" + $0.replacingOccurrences(of: "\n", with: "<br/>") + "</p>" }.joined(separator: "\n")
     }
 
     func performUndo() {

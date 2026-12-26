@@ -143,24 +143,181 @@ def chunk_handle_queries(handles: list[str], max_len: int = 460) -> list[str]:
     return chunks
 
 
-def expand_tweet_urls(tweet: dict[str, Any]) -> tuple[str, list[str]]:
-    """Expand t.co URLs inside tweet text using entities.urls and return external links."""
+SELF_MEDIA_URL_RE = re.compile(
+    r"https?://(?:(?:www|mobile)\.)?(?:(?:x|twitter)\.com/[^/\s<>'\"]+/status/\d+/(?:photo|video)/\d+|pic\.(?:twitter|x)\.com/\S+)(?:\?[^\s<>'\"]*)?",
+    re.I,
+)
+X_STATUS_URL_RE = re.compile(
+    r"https?://(?:(?:www|mobile)\.)?(?:x|twitter)\.com/([A-Za-z0-9_]+)/status/(\d+)(?:\?[^\s<>'\"]*)?",
+    re.I,
+)
+BARE_URL_RE = re.compile(r"https?://[^\s<>'\")]+", re.I)
+
+
+def _clean_display_url(url: str, max_len: int = 42) -> str:
+    clean = re.sub(r"^https?://", "", str(url or "").strip(), flags=re.I)
+    clean = re.sub(r"^www\.", "", clean, flags=re.I).rstrip("/")
+    if max_len > 8 and len(clean) > max_len:
+        return clean[: max_len - 1] + "…"
+    return clean
+
+
+def _plural(n: int, singular: str, plural: str) -> str:
+    return f"{_fmt_num(n)} {singular if n == 1 else plural}"
+
+
+def _fix_metric_grammar(text: str) -> str:
+    out = re.sub(r"\b1\s+likes\b", "1 like", str(text or ""), flags=re.I)
+    out = re.sub(r"\b1\s+reposts\b", "1 repost", out, flags=re.I)
+    out = re.sub(r"\b1\s+bookmarks\b", "1 bookmark", out, flags=re.I)
+    return out
+
+
+def _normalize_quoted_status_url(url: str) -> dict[str, str] | None:
+    if SELF_MEDIA_URL_RE.search(url or ""):
+        return None
+    m = X_STATUS_URL_RE.fullmatch((url or "").strip())
+    if not m:
+        return None
+    handle, status_id = m.group(1), m.group(2)
+    label = "Quoted post" if handle.lower() in {"i", "web", "intent"} else f"Quoted @{handle}"
+    return {
+        "handle": "" if handle.lower() in {"i", "web", "intent"} else f"@{handle}",
+        "label": label,
+        "status_id": status_id,
+        "url": f"https://x.com/{handle}/status/{status_id}",
+    }
+
+
+def _split_trailing_punct(raw: str) -> tuple[str, str]:
+    url = raw
+    trailing = ""
+    while url and url[-1] in ".,!?;:":
+        trailing = url[-1] + trailing
+        url = url[:-1]
+    return url, trailing
+
+
+def _linkify_escaped_text(text: str) -> str:
+    out: list[str] = []
+    cursor = 0
+    for m in BARE_URL_RE.finditer(text):
+        if m.start() > cursor:
+            out.append(html.escape(text[cursor : m.start()]))
+        raw_url, trailing = _split_trailing_punct(m.group(0))
+        if raw_url.startswith(("http://", "https://")):
+            out.append(
+                f'<a href="{html.escape(raw_url, quote=True)}">{html.escape(_clean_display_url(raw_url))}</a>'
+            )
+            if trailing:
+                out.append(html.escape(trailing))
+        else:
+            out.append(html.escape(m.group(0)))
+        cursor = m.end()
+    if cursor < len(text):
+        out.append(html.escape(text[cursor:]))
+    return "".join(out)
+
+
+def _render_tweet_body_html(
+    text: str,
+    *,
+    quoted_links: list[dict[str, str]] | None = None,
+    ext_links: list[str] | None = None,
+) -> str:
+    cleaned = SELF_MEDIA_URL_RE.sub("", str(text or "")).replace("\r\n", "\n").replace("\r", "\n")
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned).strip()
+    paragraphs = [p.strip() for p in re.split(r"\n{2,}", cleaned) if p.strip()]
+    parts: list[str] = []
+    inline_url_keys: set[str] = set()
+    for p in paragraphs:
+        for m in BARE_URL_RE.finditer(p):
+            raw_url, _ = _split_trailing_punct(m.group(0))
+            inline_url_keys.add(_clean_display_url(raw_url, max_len=1000).lower())
+        lines = [_linkify_escaped_text(line.strip()) for line in p.split("\n") if line.strip()]
+        if lines:
+            parts.append(f"<p>{'<br/>'.join(lines)}</p>")
+
+    for q in quoted_links or []:
+        q_url = str(q.get("url") or "").strip()
+        q_label = str(q.get("label") or "Quoted post").strip()
+        if q_url:
+            parts.append(
+                f'<blockquote><a href="{html.escape(q_url, quote=True)}">{html.escape(q_label)}</a></blockquote>'
+            )
+
+    extra = [
+        u
+        for u in (ext_links or [])
+        if u and _clean_display_url(u, max_len=1000).lower() not in inline_url_keys
+    ]
+    if extra:
+        lis = "".join(
+            f'<li><a href="{html.escape(u, quote=True)}">{html.escape(_clean_display_url(u))}</a></li>'
+            for u in extra[:4]
+        )
+        parts.append(f"<ul>{lis}</ul>")
+    return "\n".join(parts)
+
+
+def extract_tweet_parts(tweet: dict[str, Any]) -> tuple[str, list[str], list[dict[str, str]]]:
+    """Expand t.co URLs inside tweet text, stripping self-media links and separating quoted/external links."""
     text = str(tweet.get("text") or "").strip()
+    tweet_id = str(tweet.get("id") or "")
     entities = tweet.get("entities") or {}
     ext_links: list[str] = []
+    quoted_links: list[dict[str, str]] = []
+    seen_quoted: set[str] = set()
+    seen_ext: set[str] = set()
+
     for u in entities.get("urls") or []:
         short = str(u.get("url") or "")
         expanded = str(u.get("expanded_url") or u.get("unwound_url") or "").strip()
         if not short or not expanded:
             continue
-        is_media = "pic.twitter.com" in expanded or "twitter.com/" in expanded or "x.com/" in expanded
-        if is_media and "/status/" not in expanded:
+        has_media_key = bool(u.get("media_key"))
+        is_self_media = has_media_key or bool(SELF_MEDIA_URL_RE.search(expanded))
+        if is_self_media:
             text = text.replace(short, "").strip()
-        else:
-            text = text.replace(short, expanded)
-            if expanded.startswith(("http://", "https://")) and not is_media and expanded not in ext_links:
-                ext_links.append(expanded)
-    text = re.sub(r"[ \t]{2,}", " ", text).strip()
+            continue
+
+        quoted = _normalize_quoted_status_url(expanded)
+        if quoted is not None:
+            text = text.replace(short, "").strip()
+            if quoted["status_id"] != tweet_id and quoted["url"].lower() not in seen_quoted:
+                seen_quoted.add(quoted["url"].lower())
+                quoted_links.append(quoted)
+            continue
+
+        is_x_internal = bool(re.match(r"https?://(?:(?:www|mobile)\.)?(?:x|twitter)\.com/", expanded, re.I))
+        if is_x_internal:
+            text = text.replace(short, "").strip()
+            continue
+
+        text = text.replace(short, expanded)
+        ext_key = _clean_display_url(expanded, max_len=1000).lower()
+        if expanded.startswith(("http://", "https://")) and ext_key not in seen_ext:
+            seen_ext.add(ext_key)
+            ext_links.append(expanded)
+
+    # Also clean any un-shortened self-media or status URLs already in raw text
+    text = SELF_MEDIA_URL_RE.sub("", text)
+    for m in list(X_STATUS_URL_RE.finditer(text)):
+        quoted = _normalize_quoted_status_url(m.group(0))
+        if quoted is not None:
+            text = text.replace(m.group(0), "")
+            if quoted["status_id"] != tweet_id and quoted["url"].lower() not in seen_quoted:
+                seen_quoted.add(quoted["url"].lower())
+                quoted_links.append(quoted)
+
+    text = re.sub(r"[ \t]{2,}", " ", text)
+    text = re.sub(r" *\n *", "\n", text).strip()
+    return text, ext_links, quoted_links
+
+
+def expand_tweet_urls(tweet: dict[str, Any]) -> tuple[str, list[str]]:
+    """Expand t.co URLs inside tweet text using entities.urls and return external links."""
+    text, ext_links, _ = extract_tweet_parts(tweet)
     return text, ext_links
 
 
@@ -259,7 +416,7 @@ def _normalize_tweets(payload: dict[str, Any], *, pool: str = "circle", topic_la
         name = str(author.get("name") or username)
         umetrics = author.get("public_metrics") or {}
         followers = int(umetrics.get("followers_count") or 0)
-        clean_text, ext_links = expand_tweet_urls(t)
+        clean_text, ext_links, quoted_links = extract_tweet_parts(t)
         if is_slop_post(clean_text):
             continue
         metrics = t.get("public_metrics") or {}
@@ -267,7 +424,7 @@ def _normalize_tweets(payload: dict[str, Any], *, pool: str = "circle", topic_la
         rts = int(metrics.get("retweet_count") or 0)
         quotes = int(metrics.get("quote_count") or 0)
         bookmarks = int(metrics.get("bookmark_count") or 0)
-        if len(clean_text) < 45 and not ext_links and likes < 150:
+        if len(clean_text) < 45 and not ext_links and not quoted_links and likes < 150:
             continue
         score = likes + (3 * rts) + (2 * quotes) + (2 * bookmarks)
         media_keys = (t.get("attachments") or {}).get("media_keys") or []
@@ -279,6 +436,7 @@ def _normalize_tweets(payload: dict[str, Any], *, pool: str = "circle", topic_la
             "followers": followers,
             "text": clean_text,
             "links": ext_links,
+            "quoted_links": quoted_links,
             "image_url": image_url,
             "url": f"https://x.com/{username}/status/{t['id']}",
             "created_at": str(t.get("created_at") or ""),
@@ -396,10 +554,13 @@ def _age_hours(iso_str: str) -> float:
 
 
 def _make_headline(text: str, max_len: int = 92) -> str:
-    first = re.split(r"(?<=[.!?])\s+|\n+", text.strip(), maxsplit=1)[0]
-    first = re.sub(r"https?://\S+", "", first).strip()
+    cleaned = SELF_MEDIA_URL_RE.sub("", str(text or ""))
+    cleaned = X_STATUS_URL_RE.sub("", cleaned).strip()
+    first = re.split(r"(?<=[.!?])\s+|\n+", cleaned, maxsplit=1)[0]
+    first = BARE_URL_RE.sub(lambda m: _clean_display_url(_split_trailing_punct(m.group(0))[0], max_len=36) + _split_trailing_punct(m.group(0))[1], first)
+    first = re.sub(r"[ \t]{2,}", " ", first).strip()
     if not first:
-        first = text.strip()
+        first = cleaned
     if len(first) <= max_len:
         return first
     return first[:max_len].rsplit(" ", 1)[0] + "…"
@@ -412,7 +573,11 @@ def _fmt_num(n: int) -> str:
 
 
 def _metrics_line(p: dict[str, Any]) -> str:
-    return f"{_fmt_num(p['likes'])} likes · {_fmt_num(p['retweets'])} reposts · {_fmt_num(p['bookmarks'])} bookmarks"
+    return (
+        f"{_plural(int(p['likes']), 'like', 'likes')} · "
+        f"{_plural(int(p['retweets']), 'repost', 'reposts')} · "
+        f"{_plural(int(p['bookmarks']), 'bookmark', 'bookmarks')}"
+    )
 
 
 def _rfc2822(iso_str: str) -> str:
@@ -565,14 +730,27 @@ async def build_trending_x_items(
             if cluster_img:
                 parts.insert(0, f'<p><img src="{html.escape(cluster_img, quote=True)}" alt="" /></p>')
             for x in grp[:6]:
-                links_html = " ".join(
-                    f'<a href="{html.escape(u, quote=True)}">{html.escape(u[:60])}</a>'
-                    for u in x["links"][:2]
-                )
-                extra = f"<br/>{links_html}" if links_html else ""
+                x_text = SELF_MEDIA_URL_RE.sub("", str(x["text"])).replace("\r\n", "\n")
+                x_text_lines = "<br/>".join(_linkify_escaped_text(line.strip()) for line in x_text.split("\n"))
+                x_text_lines = re.sub(r"(<br/>){3,}", "<br/><br/>", x_text_lines).strip()
+                inline_keys = {
+                    _clean_display_url(_split_trailing_punct(m.group(0))[0], max_len=1000).lower()
+                    for m in BARE_URL_RE.finditer(x_text)
+                }
+                q_links = [
+                    f'<a href="{html.escape(q["url"], quote=True)}">{html.escape(q["label"])}</a>'
+                    for q in (x.get("quoted_links") or [])
+                ]
+                ext_extra = [
+                    f'<a href="{html.escape(u, quote=True)}">{html.escape(_clean_display_url(u))}</a>'
+                    for u in (x.get("links") or [])[:2]
+                    if _clean_display_url(u, max_len=1000).lower() not in inline_keys
+                ]
+                footer_links = q_links + ext_extra
+                extra = f"<br/>{' · '.join(footer_links)}" if footer_links else ""
                 parts.append(
                     f'<li><a href="{html.escape(x["url"], quote=True)}"><strong>@{html.escape(x["username"])}</strong></a>: '
-                    f'{html.escape(x["text"])} <em>({_metrics_line(x)})</em>{extra}</li>'
+                    f'{x_text_lines} <em>({_metrics_line(x)})</em>{extra}</li>'
                 )
             parts.append("</ul>")
             items.append(
@@ -590,19 +768,16 @@ async def build_trending_x_items(
                 }
             )
         else:
-            links_html = "".join(
-                f'<li><a href="{html.escape(u, quote=True)}">{html.escape(u)}</a></li>'
-                for u in lead["links"][:4]
-            )
-            links_block = f"<ul>{links_html}</ul>" if links_html else ""
             single_img = str(lead.get("image_url") or "")
             img_block = f'<p><img src="{html.escape(single_img, quote=True)}" alt="" /></p>\n' if single_img else ""
             body_html = (
                 f"{img_block}"
-                f"<p><em>{html.escape(reason_str)} · {_metrics_line(lead)}</em></p>"
-                f"<p>{html.escape(lead['text']).replace(chr(10), '<br/>')}</p>"
-                f"{links_block}"
-                f'<p><a href="{html.escape(lead["url"], quote=True)}">View on X</a></p>'
+                f"<p><em>{html.escape(reason_str)} · {_metrics_line(lead)}</em></p>\n"
+                + _render_tweet_body_html(
+                    lead["text"],
+                    quoted_links=lead.get("quoted_links") or [],
+                    ext_links=lead.get("links") or [],
+                )
             )
             prefix = "🔥 " if lead["pool"] == "breakout" else ""
             items.append(
@@ -612,7 +787,7 @@ async def build_trending_x_items(
                     "link": lead["url"],
                     "author": f"@{lead['username']}",
                     "pub_date": lead["created_at"],
-                    "description": f"{reason_str} — {lead['text'][:240]}",
+                    "description": f"{reason_str} — {_make_headline(lead['text'], 220)}",
                     "content_html": body_html,
                     "image_url": single_img,
                     "category": lead["topic_label"] or ("Breakout" if lead["pool"] == "breakout" else "For You"),
@@ -634,6 +809,114 @@ async def build_trending_x_items(
         "muted_handles": len(muted),
         "refreshed_at": refreshed_at,
     }
+
+
+def _reformat_legacy_item_html(content_html: str) -> str:
+    """Clean already-cached legacy X RSS item HTML without making any X API calls."""
+    out = _fix_metric_grammar(content_html)
+    out = SELF_MEDIA_URL_RE.sub("", out)
+    out = re.sub(r"<p>\s*<a\b[^>]*>\s*View on X\s*</a>\s*</p>", "", out, flags=re.I | re.S)
+
+    # Convert bare quoted status URLs (outside href="...") into clean Quoted @handle links
+    def _replace_status(m: re.Match[str]) -> str:
+        start = m.start()
+        prefix = out[max(0, start - 8) : start].lower()
+        if "href=" in prefix or "src=" in prefix or prefix.endswith(('"', "'")):
+            return m.group(0)
+        q = _normalize_quoted_status_url(m.group(0))
+        if not q:
+            return m.group(0)
+        return f'<a href="{html.escape(q["url"], quote=True)}">{html.escape(q["label"])}</a>'
+
+    out = X_STATUS_URL_RE.sub(_replace_status, out)
+
+    # Clean duplicate trailing <br/><a href="URL">...</a> and preserve newlines inside <li>
+    def _clean_li(m: re.Match[str]) -> str:
+        open_tag, body, close_tag = m.group(1), m.group(2), m.group(3)
+
+        def _drop_dup(dm: re.Match[str]) -> str:
+            href = (dm.group(1) or dm.group(2) or "").strip().rstrip("/").lower()
+            prefix = body[: dm.start()].lower()
+            if href and href in prefix:
+                return ""
+            return dm.group(0)
+
+        cleaned_body = re.sub(
+            r'<br\s*/?>\s*<a\b[^>]*href\s*=\s*(?:"([^"]*)"|\'([^\']*)\')[^>]*>.*?</a>',
+            _drop_dup,
+            body,
+            flags=re.I | re.S,
+        )
+        cleaned_body = cleaned_body.replace("\r\n", "\n")
+        cleaned_body = re.sub(r"\n{2,}", "<br/><br/>", cleaned_body)
+        cleaned_body = cleaned_body.replace("\n", "<br/>")
+        cleaned_body = re.sub(r"[ \t]{2,}", " ", cleaned_body)
+        return open_tag + cleaned_body + close_tag
+
+    out = re.sub(r"(<li\b[^>]*>)(.*?)(</li>)", _clean_li, out, flags=re.I | re.S)
+
+    # Linkify bare external URLs inside <p>...</p> that aren't already inside an <a>
+    def _clean_p(m: re.Match[str]) -> str:
+        open_tag, body, close_tag = m.group(1), m.group(2), m.group(3)
+        segments = re.split(r"(<a\b[^>]*>.*?</a>|<[^>]+>)", body, flags=re.I | re.S)
+        rebuilt: list[str] = []
+        for seg in segments:
+            if not seg or seg.startswith("<"):
+                rebuilt.append(seg)
+            else:
+                def _link_bare(bm: re.Match[str]) -> str:
+                    raw_url, trailing = _split_trailing_punct(bm.group(0))
+                    return (
+                        f'<a href="{html.escape(raw_url, quote=True)}">{html.escape(_clean_display_url(raw_url))}</a>'
+                        + trailing
+                    )
+                rebuilt.append(BARE_URL_RE.sub(_link_bare, seg))
+        return open_tag + re.sub(r"[ \t]{2,}", " ", "".join(rebuilt)) + close_tag
+
+    out = re.sub(r"(<p\b[^>]*>)(.*?)(</p>)", _clean_p, out, flags=re.I | re.S)
+
+    # Drop trailing <ul> link list if every single link inside it is already in the text above
+    ul_match = re.search(r"<ul>\s*((?:<li>\s*<a\b[^>]*>.*?</a>\s*</li>\s*)+)</ul>\s*$", out, flags=re.I | re.S)
+    if ul_match:
+        prefix_lower = out[: ul_match.start()].lower()
+        hrefs = [
+            (hm.group(1) or hm.group(2) or "").strip().rstrip("/").lower()
+            for hm in re.finditer(r'href\s*=\s*(?:"([^"]*)"|\'([^\']*)\')', ul_match.group(1), flags=re.I)
+        ]
+        if hrefs and all(h in prefix_lower for h in hrefs):
+            out = out[: ul_match.start()].rstrip()
+
+    return out.strip()
+
+
+def reformat_cached_x_items(store: IntelligenceStore) -> int:
+    """Reformat cached X items in-place (zero X API calls)."""
+    raw = store.get_meta("x_feed_cache_json", "")
+    if not raw:
+        return 0
+    try:
+        data = json.loads(raw)
+    except Exception:
+        return 0
+    items = data.get("items") or []
+    if not isinstance(items, list):
+        return 0
+    changed = 0
+    for it in items:
+        if not isinstance(it, dict):
+            continue
+        old_html = str(it.get("content_html") or "")
+        new_html = _reformat_legacy_item_html(old_html)
+        old_desc = str(it.get("description") or "")
+        new_desc = _fix_metric_grammar(SELF_MEDIA_URL_RE.sub("", old_desc))
+        if new_html != old_html or new_desc != old_desc:
+            it["content_html"] = new_html
+            it["description"] = re.sub(r"[ \t]{2,}", " ", new_desc).strip()
+            changed += 1
+    if changed:
+        data["items"] = items
+        store.set_meta("x_feed_cache_json", json.dumps(data))
+    return changed
 
 
 def render_x_rss(items: list[dict[str, Any]], *, self_url: str = "") -> str:

@@ -388,13 +388,19 @@ async def article_full_text(entry_id: int) -> dict[str, Any]:
     if not art:
         raise HTTPException(status_code=404, detail="Article not found")
     url = str(art.get("url") or "")
-    text = str(art.get("plain_text") or "")
+    lower_url = url.lower()
+    if any(host in lower_url for host in ("//x.com/", "//twitter.com/", "//www.x.com/", "//www.twitter.com/", "//youtube.com/", "//www.youtube.com/", "//youtu.be/")):
+        return {"entry_id": entry_id, "plain_text": "", "extracted": False}
+    existing_text = str(art.get("plain_text") or "")
     if not bool(art.get("full_text_fetched")) and url.startswith(("http://", "https://")):
         extracted = await extract_full_text(url, exa_api_key=settings.exa_api_key)
         if extracted:
             store.update_article_full_text(entry_id, extracted)
-            text = extracted if len(extracted) > len(text) else text
-    return {"entry_id": entry_id, "plain_text": text}
+            if len(extracted) > len(existing_text) + 120:
+                return {"entry_id": entry_id, "plain_text": extracted, "extracted": True}
+    if bool(art.get("full_text_fetched")) and existing_text:
+        return {"entry_id": entry_id, "plain_text": existing_text, "extracted": True}
+    return {"entry_id": entry_id, "plain_text": "", "extracted": False}
 
 
 @app.get("/api/v1/preferences", dependencies=[Depends(require_token)])

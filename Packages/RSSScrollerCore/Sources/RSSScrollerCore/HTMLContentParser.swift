@@ -106,13 +106,14 @@ public enum HTMLContentParser {
         cleaned = replaceRegex(pattern: "<[^>]+>", in: cleaned, with: "")
         cleaned = decodeHTMLEntities(cleaned)
 
-        // Strip common aggregator RSS boilerplate (Hacker News, Reddit)
+        // Strip common aggregator RSS boilerplate (Hacker News, Reddit, X)
         cleaned = replaceRegex(pattern: "\\bArticle URL:\\s*https?://\\S+", in: cleaned, with: "")
         cleaned = replaceRegex(pattern: "\\bComments URL:\\s*https?://\\S+", in: cleaned, with: "")
         cleaned = replaceRegex(pattern: "\\bPoints:\\s*\\d+", in: cleaned, with: "")
         cleaned = replaceRegex(pattern: "#\\s*Comments:\\s*\\d+", in: cleaned, with: "")
         cleaned = replaceRegex(pattern: "\\bsubmitted by\\s+/u/\\S+", in: cleaned, with: "")
         cleaned = replaceRegex(pattern: "\\[(?:link|comments)\\]", in: cleaned, with: "")
+        cleaned = XPostFormatter.stripXBoilerplate(in: cleaned)
 
         let collapsed = cleaned
             .split(whereSeparator: { $0.isWhitespace || $0.isNewline })
@@ -204,7 +205,7 @@ public enum HTMLContentParser {
             } else if italicDepth > 0 {
                 currentRuns.append(.italic(decoded))
             } else {
-                currentRuns.append(.plain(decoded))
+                currentRuns.append(contentsOf: linkifyPlainRuns(decoded))
             }
         }
 
@@ -470,13 +471,61 @@ public enum HTMLContentParser {
 
     private static func plainTextParagraphs(from text: String) -> [ArticleBlock] {
         let decoded = decodeHTMLEntities(text)
-        let chunks = decoded
+            .replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+        var chunks = decoded
             .components(separatedBy: "\n\n")
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
-        return chunks.enumerated().map { idx, chunk in
-            .paragraph(id: idx + 1, runs: [.plain(chunk)])
+        if chunks.count == 1, chunks[0].contains("\n") {
+            let lineChunks = chunks[0]
+                .components(separatedBy: "\n")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if lineChunks.count > 1 {
+                chunks = lineChunks
+            }
         }
+        return chunks.enumerated().map { idx, chunk in
+            .paragraph(id: idx + 1, runs: linkifyPlainRuns(chunk))
+        }
+    }
+
+    private static let bareURLRegex = try? NSRegularExpression(
+        pattern: #"https?://[^\s<>"'\)]+"#,
+        options: [.caseInsensitive]
+    )
+
+    static func linkifyPlainRuns(_ text: String) -> [InlineTextRun] {
+        guard !text.isEmpty, text.lowercased().contains("http"), let regex = bareURLRegex else {
+            return text.isEmpty ? [] : [.plain(text)]
+        }
+        let ns = text as NSString
+        let matches = regex.matches(in: text, range: NSRange(location: 0, length: ns.length))
+        guard !matches.isEmpty else { return [.plain(text)] }
+
+        var runs: [InlineTextRun] = []
+        var cursor = 0
+        for match in matches {
+            if match.range.location > cursor {
+                runs.append(.plain(ns.substring(with: NSRange(location: cursor, length: match.range.location - cursor))))
+            }
+            let rawToken = ns.substring(with: match.range)
+            let (cleanStr, trailingPunct) = XPostFormatter.splitTrailingPunctuation(rawToken)
+            if let url = URL(string: cleanStr) {
+                runs.append(.link(text: XPostFormatter.cleanDisplayURL(url), url: url))
+                if !trailingPunct.isEmpty {
+                    runs.append(.plain(trailingPunct))
+                }
+            } else {
+                runs.append(.plain(rawToken))
+            }
+            cursor = match.range.location + match.range.length
+        }
+        if cursor < ns.length {
+            runs.append(.plain(ns.substring(from: cursor)))
+        }
+        return runs
     }
 
     private static func stripNonContentBlocks(_ html: String) -> String {

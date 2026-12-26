@@ -72,10 +72,12 @@ struct SwipeableArticleRow<Content: View>: View {
                 Label("Less Like This", systemImage: "hand.thumbsdown")
             }
             Divider()
-            Button {
-                onFetchFullText()
-            } label: {
-                Label("Fetch Full Article", systemImage: "doc.text.magnifyingglass")
+            if !entry.isYouTubeVideo && !entry.isXPost {
+                Button {
+                    onFetchFullText()
+                } label: {
+                    Label("Fetch Full Article", systemImage: "doc.text.magnifyingglass")
+                }
             }
             Button {
                 onOpenBrowser()

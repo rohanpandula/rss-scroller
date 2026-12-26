@@ -508,3 +508,68 @@ def test_unconfigured_pairing_does_not_consume_code(monkeypatch):
     with pytest.raises(main.HTTPException) as error:
         asyncio.run(main.pair_redeem(main.PairRedeemRequest(code="abcdefgh12345678"), request))
     assert error.value.status_code == 503
+
+
+def test_x_feed_url_cleaning_and_grammar():
+    from app.x_feed import _make_headline, _metrics_line, extract_tweet_parts, reformat_cached_x_items
+    import json
+
+    tweet = {
+        "id": "2136891322493776084",
+        "text": "Finally got @buk57 @ https://t.co/fly 😂 https://t.co/vid https://t.co/quote",
+        "entities": {
+            "urls": [
+                {"url": "https://t.co/fly", "expanded_url": "https://fly.pieter.com"},
+                {"url": "https://t.co/vid", "expanded_url": "https://x.com/levelsio/status/2136891322493776084/video/1"},
+                {"url": "https://t.co/quote", "expanded_url": "https://twitter.com/levelsio/status/2136856156303917226"},
+            ]
+        },
+    }
+    text, ext_links, quoted_links = extract_tweet_parts(tweet)
+    assert "/video/1" not in text
+    assert "twitter.com/levelsio/status" not in text
+    assert "https://fly.pieter.com" in text
+    assert ext_links == ["https://fly.pieter.com"]
+    assert len(quoted_links) == 1
+    assert quoted_links[0]["label"] == "Quoted @levelsio"
+    assert quoted_links[0]["url"] == "https://x.com/levelsio/status/2136856156303917226"
+
+    assert _metrics_line({"likes": 1, "retweets": 1, "bookmarks": 1}) == "1 like · 1 repost · 1 bookmark"
+    assert _metrics_line({"likes": 14, "retweets": 1, "bookmarks": 3}) == "14 likes · 1 repost · 3 bookmarks"
+    assert "fly.pieter.com" in _make_headline(text)
+
+    # Legacy cache reformatter
+    class DummyStore:
+        def __init__(self):
+            self.data = {
+                "x_feed_cache_json": json.dumps({
+                    "items": [{
+                        "id": "x-post-1",
+                        "content_html": (
+                            "<p><em>Your X circle · 14 likes · 1 reposts · 3 bookmarks</em></p>"
+                            "<p>Finally got @buk57 @ https://fly.pieter.com 😂 "
+                            "https://x.com/levelsio/status/2136891322493776084/video/1 "
+                            "https://twitter.com/levelsio/status/2136856156303917226</p>"
+                            "<ul><li><a href=\"https://fly.pieter.com\">https://fly.pieter.com</a></li></ul>"
+                            "<p><a href=\"https://x.com/levelsio/status/2136891322493776084\">View on X</a></p>"
+                        ),
+                        "description": "14 likes · 1 reposts · 3 bookmarks",
+                    }]
+                })
+            }
+        def get_meta(self, k, default=""):
+            return self.data.get(k, default)
+        def set_meta(self, k, v):
+            self.data[k] = v
+
+    ds = DummyStore()
+    changed = reformat_cached_x_items(ds)
+    assert changed == 1
+    out_item = json.loads(ds.data["x_feed_cache_json"])["items"][0]
+    out_html = out_item["content_html"]
+    assert "/video/1" not in out_html
+    assert "1 reposts" not in out_html
+    assert "1 repost" in out_html
+    assert "View on X" not in out_html
+    assert "Quoted @levelsio" in out_html
+    assert "<ul>" not in out_html

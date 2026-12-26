@@ -352,6 +352,23 @@ public struct RSSEntry: Codable, Identifiable, Hashable, Sendable {
         return titleLower.contains("hacker news") || titleLower.contains("reddit")
     }
 
+    public var isXPost: Bool {
+        if let host = displayHost, host == "x.com" || host == "twitter.com" || host.hasSuffix(".x.com") || host.hasSuffix(".twitter.com") {
+            return true
+        }
+        if let feedHost, feedHost == "x.com" || feedHost == "twitter.com" {
+            return true
+        }
+        let titleLower = (feed?.title ?? "").lowercased()
+        return titleLower == "for you on x" || titleLower.hasPrefix("for you on x ")
+    }
+
+    public var isXCluster: Bool {
+        guard isXPost else { return false }
+        if author.contains(",") { return true }
+        return title.range(of: #"^\d+\s+voices:"#, options: [.regularExpression, .caseInsensitive]) != nil
+    }
+
     public var snippet: String {
         HTMLContentParser.extractPlainTextSnippet(html: content, maxLength: 220)
     }

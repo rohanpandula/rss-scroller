@@ -24,9 +24,21 @@ struct ArticleDetailView: View {
         store.allCachedEntriesByID[entry.id] ?? entry
     }
 
+    private var isSingleXPost: Bool {
+        currentEntry.isXPost && !currentEntry.isXCluster
+    }
+
+    private var parsedXPost: ParsedXPost? {
+        guard isSingleXPost else { return nil }
+        return XPostFormatter.parseSinglePost(entry: currentEntry)
+    }
+
     private var blocks: [ArticleBlock] {
-        HTMLContentParser.parseArticleBlocks(
-            html: currentEntry.content,
+        let sourceHTML = currentEntry.isXCluster
+            ? XPostFormatter.cleanClusterHTML(currentEntry.content)
+            : currentEntry.content
+        return HTMLContentParser.parseArticleBlocks(
+            html: sourceHTML,
             baseURL: URL(string: currentEntry.url)
         )
     }
@@ -34,71 +46,10 @@ struct ArticleDetailView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                headerSection
-
-                if store.preferences.dedupeEnabled, let cluster = store.cluster(containing: currentEntry.id) {
-                    inlineClusterStrip(cluster)
-                }
-
-                if let hero = store.heroImageURL(for: currentEntry),
-                   !blocks.contains(where: { if case .image(_, let u, _) = $0 { return u == hero }; return false }) {
-                    CachedAsyncImage(url: hero, contentMode: .fit, cornerRadius: 10)
-                        .frame(maxWidth: .infinity)
-                        .onTapGesture { lightboxURL = hero }
-                }
-
-                if blocks.isEmpty {
-                    Text(currentEntry.snippet.isEmpty ? "Tap Fetch Full Article or Visit Website to read this story." : currentEntry.snippet)
-                        .font(ClassicTypography.readerFont(family: store.preferences.fontFamily, size: store.preferences.fontSize))
-                        .foregroundStyle(palette.snippet)
-                        .lineSpacing(store.preferences.lineSpacing.lineSpacingPoints)
+                if let xPost = parsedXPost {
+                    xPostContent(xPost)
                 } else {
-                    ForEach(Array(blocks.enumerated()), id: \.element.id) { idx, block in
-                        let isHighlighted = highlightedBlockIndices.contains(idx)
-                        HStack(alignment: .top, spacing: 0) {
-                            if isHighlighted {
-                                RoundedRectangle(cornerRadius: 1.5)
-                                    .fill(palette.accent)
-                                    .frame(width: 3)
-                                    .padding(.trailing, 8)
-                            }
-                            ArticleBlockView(block: block, onImageTap: { url in
-                                lightboxURL = url
-                            })
-                        }
-                        .padding(.vertical, isHighlighted ? 4 : 0)
-                        .background(
-                            isHighlighted ? palette.accentSoft : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 6)
-                        )
-                        .onAppear {
-                            visibleBlockEnteredAt[idx] = Date()
-                        }
-                        .onDisappear {
-                            if let entered = visibleBlockEnteredAt.removeValue(forKey: idx) {
-                                blockDwellSeconds[idx, default: 0] += Date().timeIntervalSince(entered)
-                            }
-                        }
-                        .contextMenu {
-                            if let snippet = blockPlainText(block), !snippet.isEmpty {
-                                Button {
-                                    markBlockHighlighted(idx)
-                                    PairingClipboard.copy(snippet)
-                                    Haptics.subtleSelection()
-                                } label: {
-                                    Label("Highlight & Copy Passage", systemImage: "highlighter")
-                                }
-                                if let onAskPassage {
-                                    Button {
-                                        markBlockHighlighted(idx)
-                                        onAskPassage(snippet)
-                                    } label: {
-                                        Label("Ask About This Passage", systemImage: "text.magnifyingglass")
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    standardArticleContent
                 }
 
                 actionFooter
@@ -112,6 +63,7 @@ struct ArticleDetailView: View {
             .onTapGesture(perform: onTapContent)
         }
         .background(palette.background)
+        .clipped()
         .onScrollGeometryChange(for: Double.self) { geo in
             let maxOffset = max(1.0, geo.contentSize.height - geo.containerSize.height)
             if geo.contentSize.height <= geo.containerSize.height + 24 {
@@ -158,6 +110,8 @@ struct ArticleDetailView: View {
             highlightedBlockIndices = []
             guard !didAttemptAutoFetch,
                   store.preferences.autoFetchFullTextWhenShort,
+                  !currentEntry.isXPost,
+                  !currentEntry.isYouTubeVideo,
                   currentEntry.snippet.count < 280 else { return }
             didAttemptAutoFetch = true
             _ = await store.fetchFullContent(for: entry.id)
@@ -212,6 +166,310 @@ struct ArticleDetailView: View {
             }.joined()
         default: return nil
         }
+    }
+
+    @ViewBuilder
+    private var standardArticleContent: some View {
+        headerSection
+
+        if store.preferences.dedupeEnabled, let cluster = store.cluster(containing: currentEntry.id) {
+            inlineClusterStrip(cluster)
+        }
+
+        if let hero = store.heroImageURL(for: currentEntry),
+           !blocks.contains(where: { if case .image(_, let u, _) = $0 { return u == hero }; return false }) {
+            CachedAsyncImage(url: hero, contentMode: .fit, cornerRadius: 10)
+                .frame(maxWidth: .infinity)
+                .onTapGesture { lightboxURL = hero }
+        }
+
+        if blocks.isEmpty {
+            Text(currentEntry.snippet.isEmpty ? "Tap Fetch Full Article or Visit Website to read this story." : currentEntry.snippet)
+                .font(ClassicTypography.readerFont(family: store.preferences.fontFamily, size: store.preferences.fontSize))
+                .foregroundStyle(palette.snippet)
+                .lineSpacing(store.preferences.lineSpacing.lineSpacingPoints)
+        } else {
+            ForEach(Array(blocks.enumerated()), id: \.element.id) { idx, block in
+                let isHighlighted = highlightedBlockIndices.contains(idx)
+                HStack(alignment: .top, spacing: 0) {
+                    if isHighlighted {
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(palette.accent)
+                            .frame(width: 3)
+                            .padding(.trailing, 8)
+                    }
+                    ArticleBlockView(block: block, onImageTap: { url in
+                        lightboxURL = url
+                    })
+                }
+                .padding(.vertical, isHighlighted ? 4 : 0)
+                .background(
+                    isHighlighted ? palette.accentSoft : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 6)
+                )
+                .onAppear {
+                    visibleBlockEnteredAt[idx] = Date()
+                }
+                .onDisappear {
+                    if let entered = visibleBlockEnteredAt.removeValue(forKey: idx) {
+                        blockDwellSeconds[idx, default: 0] += Date().timeIntervalSince(entered)
+                    }
+                }
+                .contextMenu {
+                    if let snippet = blockPlainText(block), !snippet.isEmpty {
+                        Button {
+                            markBlockHighlighted(idx)
+                            PairingClipboard.copy(snippet)
+                            Haptics.subtleSelection()
+                        } label: {
+                            Label("Highlight & Copy Passage", systemImage: "highlighter")
+                        }
+                        if let onAskPassage {
+                            Button {
+                                markBlockHighlighted(idx)
+                                onAskPassage(snippet)
+                            } label: {
+                                Label("Ask About This Passage", systemImage: "text.magnifyingglass")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func xPostContent(_ post: ParsedXPost) -> some View {
+        xPostHeaderSection(post)
+
+        VStack(alignment: .leading, spacing: 12) {
+            ForEach(Array(post.paragraphs.enumerated()), id: \.offset) { idx, runs in
+                let block = ArticleBlock.paragraph(id: 90_000 + idx, runs: runs)
+                let isHighlighted = highlightedBlockIndices.contains(idx)
+                HStack(alignment: .top, spacing: 0) {
+                    if isHighlighted {
+                        RoundedRectangle(cornerRadius: 1.5)
+                            .fill(palette.accent)
+                            .frame(width: 3)
+                            .padding(.trailing, 8)
+                    }
+                    ArticleBlockView(
+                        block: block,
+                        onImageTap: nil,
+                        fontSizeOverride: store.preferences.fontSize + 1.0
+                    )
+                }
+                .padding(.vertical, isHighlighted ? 4 : 0)
+                .background(
+                    isHighlighted ? palette.accentSoft : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 6)
+                )
+                .onAppear {
+                    visibleBlockEnteredAt[idx] = Date()
+                }
+                .onDisappear {
+                    if let entered = visibleBlockEnteredAt.removeValue(forKey: idx) {
+                        blockDwellSeconds[idx, default: 0] += Date().timeIntervalSince(entered)
+                    }
+                }
+                .contextMenu {
+                    if let snippet = blockPlainText(block), !snippet.isEmpty {
+                        Button {
+                            markBlockHighlighted(idx)
+                            PairingClipboard.copy(snippet)
+                            Haptics.subtleSelection()
+                        } label: {
+                            Label("Highlight & Copy Passage", systemImage: "highlighter")
+                        }
+                        if let onAskPassage {
+                            Button {
+                                markBlockHighlighted(idx)
+                                onAskPassage(snippet)
+                            } label: {
+                                Label("Ask About This Passage", systemImage: "text.magnifyingglass")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if let hero = store.heroImageURL(for: currentEntry) {
+            CachedAsyncImage(url: hero, contentMode: .fit, cornerRadius: 12)
+                .frame(maxWidth: .infinity)
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        .stroke(palette.hairline, lineWidth: 0.75)
+                }
+                .onTapGesture { lightboxURL = hero }
+        }
+
+        if !post.quotedPosts.isEmpty {
+            VStack(spacing: 8) {
+                ForEach(post.quotedPosts) { quoted in
+                    xLinkCard(
+                        icon: "quote.opening",
+                        title: quoted.handle.map { "Quoted \($0)" } ?? "Quoted post on X",
+                        subtitle: "x.com",
+                        url: quoted.url
+                    )
+                }
+            }
+        }
+
+        if !post.externalLinks.isEmpty {
+            VStack(spacing: 8) {
+                ForEach(post.externalLinks) { ext in
+                    xLinkCard(
+                        icon: "link",
+                        title: ext.display,
+                        subtitle: ext.url.host(percentEncoded: false) ?? "External link",
+                        url: ext.url
+                    )
+                }
+            }
+        }
+
+        if (post.metrics.map { !$0.isEmpty } ?? false) || (post.reason?.isEmpty == false) {
+            VStack(alignment: .leading, spacing: 10) {
+                Rectangle()
+                    .fill(palette.hairline)
+                    .frame(height: 0.75)
+
+                if let metrics = post.metrics, !metrics.isEmpty {
+                    HStack(spacing: 16) {
+                        if let likes = metrics.likes {
+                            xMetricBadge(icon: "heart", value: likes, label: likes == "1" ? "like" : "likes")
+                        }
+                        if let reposts = metrics.reposts {
+                            xMetricBadge(icon: "arrow.2.squarepath", value: reposts, label: reposts == "1" ? "repost" : "reposts")
+                        }
+                        if let bookmarks = metrics.bookmarks {
+                            xMetricBadge(icon: "bookmark", value: bookmarks, label: bookmarks == "1" ? "bookmark" : "bookmarks")
+                        }
+                        Spacer(minLength: 0)
+                    }
+                }
+
+                if let reason = post.reason, !reason.isEmpty {
+                    HStack(spacing: 6) {
+                        Image(systemName: "circle.fill")
+                            .font(.system(size: 5))
+                            .foregroundStyle(palette.accent)
+                        Text(reason)
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(palette.metadata)
+                            .lineLimit(2)
+                    }
+                }
+            }
+            .padding(.top, 2)
+        }
+    }
+
+    private func xPostHeaderSection(_ post: ParsedXPost) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 10) {
+                ZStack {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(palette.elevatedBackground)
+                        .frame(width: 40, height: 40)
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .stroke(palette.hairline, lineWidth: 0.75)
+                        }
+                    Text("𝕏")
+                        .font(.system(size: 19, weight: .bold))
+                        .foregroundStyle(palette.titleUnread)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(post.handle)
+                        .font(.system(size: 16, weight: .bold))
+                        .foregroundStyle(palette.titleUnread)
+                        .lineLimit(1)
+                    Text(formattedDate(currentEntry.publishedAt))
+                        .font(.system(size: 12.5))
+                        .foregroundStyle(palette.metadata)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 4)
+
+                if currentEntry.starred {
+                    Image(systemName: "bookmark.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(palette.accent)
+                }
+                Text("ON X")
+                    .font(.system(size: 10, weight: .bold))
+                    .tracking(0.6)
+                    .foregroundStyle(palette.accent)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(palette.accentSoft, in: Capsule())
+            }
+
+            Rectangle()
+                .fill(palette.hairline)
+                .frame(height: 0.75)
+        }
+    }
+
+    private func xMetricBadge(icon: String, value: String, label: String) -> some View {
+        HStack(spacing: 4) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(palette.metadata)
+            Text(value)
+                .font(.system(size: 12.5, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(palette.titleUnread.opacity(0.9))
+            Text(label)
+                .font(.system(size: 12))
+                .foregroundStyle(palette.metadata)
+        }
+    }
+
+    private func xLinkCard(icon: String, title: String, subtitle: String, url: URL) -> some View {
+        Button {
+            didClickLink = true
+            store.recordBehavior(entryId: entry.id, eventType: .linkClick, value: 1.0)
+            #if os(iOS)
+            browserURL = url
+            #else
+            PlatformBrowser.open(url)
+            #endif
+        } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+                    .frame(width: 32, height: 32)
+                    .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(palette.titleUnread)
+                        .lineLimit(1)
+                    Text(subtitle)
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.metadata)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 8)
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(palette.metadata)
+            }
+            .padding(12)
+            .background(palette.cardBackground, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 11, style: .continuous)
+                    .stroke(palette.hairline, lineWidth: 0.75)
+            }
+        }
+        .buttonStyle(.plain)
     }
 
     private var headerSection: some View {
@@ -313,10 +571,14 @@ struct ArticleDetailView: View {
                 Button {
                     didClickLink = true
                     store.recordBehavior(entryId: entry.id, eventType: .linkClick, value: 1.0)
+                    #if os(iOS)
                     browserURL = url
+                    #else
+                    PlatformBrowser.open(url)
+                    #endif
                 } label: {
                     HStack(spacing: 8) {
-                        Text("VISIT WEBSITE")
+                        Text(currentEntry.isXPost && !currentEntry.isXCluster ? "OPEN ON X" : "VISIT WEBSITE")
                             .font(.system(size: 13.5, weight: .bold))
                             .tracking(0.9)
                         Image(systemName: "arrow.up.right")
@@ -327,13 +589,18 @@ struct ArticleDetailView: View {
                     .padding(.vertical, 14)
                     .background(palette.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 }
+                .buttonStyle(.plain)
             }
 
             if !currentEntry.commentsURL.isEmpty, let commentsURL = URL(string: currentEntry.commentsURL) {
                 Button {
                     didClickLink = true
                     store.recordBehavior(entryId: entry.id, eventType: .linkClick, value: 1.0)
+                    #if os(iOS)
                     browserURL = commentsURL
+                    #else
+                    PlatformBrowser.open(commentsURL)
+                    #endif
                 } label: {
                     Label("Open Comments", systemImage: "bubble.left.and.bubble.right")
                         .font(.system(size: 14, weight: .semibold))
@@ -345,6 +612,7 @@ struct ArticleDetailView: View {
                                 .stroke(palette.hairline, lineWidth: 1)
                         }
                 }
+                .buttonStyle(.plain)
             }
         }
         .padding(.top, 10)
@@ -361,13 +629,14 @@ struct ArticleDetailView: View {
 struct ArticleBlockView: View {
     let block: ArticleBlock
     let onImageTap: ((URL) -> Void)?
+    var fontSizeOverride: Double? = nil
 
     @Environment(ScrollerStore.self) private var store
     @Environment(\.classicPalette) private var palette
 
     var body: some View {
         let family = store.preferences.fontFamily
-        let baseSize = store.preferences.fontSize
+        let baseSize = fontSizeOverride ?? store.preferences.fontSize
         let lineSpacing = store.preferences.lineSpacing.lineSpacingPoints
 
         switch block {

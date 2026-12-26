@@ -260,7 +260,7 @@ struct ArticlePagerView: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(entry.isYouTubeVideo ? "Ask the video" : "Ask the article")
 
-                if !entry.isYouTubeVideo {
+                if !entry.isYouTubeVideo && !entry.isXPost {
                     Button {
                         Task { _ = await store.fetchFullContent(for: entry.id) }
                     } label: {
@@ -330,6 +330,7 @@ struct ArticlePagerView: View {
             .classicGlassChrome(in: Capsule(), interactive: true)
             .shadow(color: .black.opacity(palette.isDark ? 0.32 : 0.12), radius: 12, y: 4)
         }
+        .padding(.top, 6)
         .padding(.bottom, 12)
         .padding(.horizontal, 12)
     }
