@@ -101,6 +101,11 @@ async def compute_clusters(
     compute_divergence: bool = True,
 ) -> list[dict[str, Any]]:
     articles = store.get_articles(limit=max_articles)
+    from .sync_worker import is_sponsored_ad
+    articles = [
+        a for a in articles
+        if not is_sponsored_ad(str(a.get("title") or ""), str(a.get("url") or ""), str(a.get("plain_text") or ""))
+    ]
     if len(articles) < 2:
         store.replace_clusters([])
         return []

@@ -168,6 +168,17 @@ def compute_triage_scores(store: IntelligenceStore) -> list[dict[str, Any]]:
 
     results: list[dict[str, Any]] = []
     for a in articles:
+        from .sync_worker import is_sponsored_ad
+        if is_sponsored_ad(str(a.get("title") or ""), str(a.get("url") or ""), str(a.get("plain_text") or "")):
+            results.append(
+                {
+                    "article_id": int(a["id"]),
+                    "bucket": "skip",
+                    "score": 1.0,
+                    "reason": "Filtered sponsored post",
+                }
+            )
+            continue
         aid = int(a["id"])
         fid = int(a["feed_id"])
         feed_title = str(a.get("feed_title") or "this feed")

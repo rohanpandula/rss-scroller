@@ -8,13 +8,32 @@ struct SwipeableArticleRow<Content: View>: View {
     let onMarkAboveRead: () -> Void
     let onFetchFullText: () -> Void
     let onOpenBrowser: () -> Void
-    @ViewBuilder let content: () -> Content
+    let content: Content
+
+    init(
+        entry: RSSEntry,
+        onTap: @escaping () -> Void,
+        onMarkPageRead: @escaping () -> Void,
+        onMarkAboveRead: @escaping () -> Void,
+        onFetchFullText: @escaping () -> Void,
+        onOpenBrowser: @escaping () -> Void,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.entry = entry
+        self.onTap = onTap
+        self.onMarkPageRead = onMarkPageRead
+        self.onMarkAboveRead = onMarkAboveRead
+        self.onFetchFullText = onFetchFullText
+        self.onOpenBrowser = onOpenBrowser
+        self.content = content()
+    }
 
     @Environment(ScrollerStore.self) private var store
     @Environment(\.classicPalette) private var palette
 
     @State private var offsetX: CGFloat = 0
     @State private var lockedAxis: Axis?
+    @State private var dragLockBaselineX: CGFloat = 0
     @State private var triggeredHapticStage: Int = 0
 
     private let shortLeftThreshold: CGFloat = -64
@@ -23,9 +42,11 @@ struct SwipeableArticleRow<Content: View>: View {
 
     var body: some View {
         ZStack {
-            actionBackdrop
+            if abs(offsetX) > 2 {
+                actionBackdrop
+            }
 
-            content()
+            content
                 .background(palette.cardBackground)
                 .offset(x: offsetX)
                 .contentShape(Rectangle())
@@ -33,7 +54,7 @@ struct SwipeableArticleRow<Content: View>: View {
                     if abs(offsetX) < 4 {
                         onTap()
                     } else {
-                        withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) { offsetX = 0 }
+                        withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 360, damping: 32)) { offsetX = 0 }
                     }
                 }
                 .simultaneousGesture(horizontalSwipeGesture)
@@ -166,19 +187,21 @@ struct SwipeableArticleRow<Content: View>: View {
     }
 
     private var horizontalSwipeGesture: some Gesture {
-        DragGesture(minimumDistance: 12)
+        DragGesture(minimumDistance: 10)
             .onChanged { value in
                 let dx = value.translation.width
                 let dy = value.translation.height
                 if lockedAxis == nil {
                     if abs(dx) > abs(dy) * 1.25 {
                         lockedAxis = .horizontal
+                        dragLockBaselineX = dx
                     } else if abs(dy) > abs(dx) * 1.15 {
                         lockedAxis = .vertical
                     }
                 }
                 guard lockedAxis == .horizontal else { return }
-                let clamped = max(-220, min(140, dx))
+                let adjusted = dx - dragLockBaselineX
+                let clamped = max(-220, min(140, adjusted))
                 offsetX = clamped
 
                 let stage: Int
@@ -197,12 +220,15 @@ struct SwipeableArticleRow<Content: View>: View {
                 triggeredHapticStage = stage
             }
             .onEnded { value in
+                let wasHorizontal = lockedAxis == .horizontal
+                let baseline = dragLockBaselineX
                 defer {
                     lockedAxis = nil
+                    dragLockBaselineX = 0
                     triggeredHapticStage = 0
                 }
-                guard lockedAxis == .horizontal else { return }
-                let finalX = value.translation.width
+                guard wasHorizontal else { return }
+                let finalX = value.translation.width - baseline
                 if finalX <= longLeftThreshold {
                     perform(store.preferences.swipeLeftLong)
                 } else if finalX <= shortLeftThreshold {
@@ -210,7 +236,9 @@ struct SwipeableArticleRow<Content: View>: View {
                 } else if finalX >= rightThreshold {
                     perform(store.preferences.swipeRight)
                 }
-                withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                let remaining = max(40, abs(offsetX))
+                let initialVelocity = min(8.0, abs(value.velocity.width) / remaining)
+                withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 360, damping: 32, initialVelocity: initialVelocity)) {
                     offsetX = 0
                 }
             }

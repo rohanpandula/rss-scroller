@@ -369,6 +369,10 @@ public struct RSSEntry: Codable, Identifiable, Hashable, Sendable {
         return title.range(of: #"^\d+\s+voices:"#, options: [.regularExpression, .caseInsensitive]) != nil
     }
 
+    public var isSponsoredAd: Bool {
+        SponsorFilter.isSponsoredAd(title: title, url: url, contentHTML: content)
+    }
+
     public var snippet: String {
         HTMLContentParser.extractPlainTextSnippet(html: content, maxLength: 220)
     }
@@ -733,6 +737,7 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
     public var autoFetchFullTextWhenShort: Bool
     public var dedupeEnabled: Bool
     public var hideYouTubeShorts: Bool
+    public var hideSponsoredPosts: Bool
     public var aggregatedTopicCategoryIDs: Set<Int>
     public var groupStreamBySource: Bool
     public var perFeedViewOverrides: [Int: FeedViewMode]
@@ -760,6 +765,7 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
         autoFetchFullTextWhenShort: Bool = true,
         dedupeEnabled: Bool = true,
         hideYouTubeShorts: Bool = true,
+        hideSponsoredPosts: Bool = true,
         aggregatedTopicCategoryIDs: Set<Int> = [],
         groupStreamBySource: Bool = true,
         perFeedViewOverrides: [Int: FeedViewMode] = [:],
@@ -786,6 +792,7 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
         self.autoFetchFullTextWhenShort = autoFetchFullTextWhenShort
         self.dedupeEnabled = dedupeEnabled
         self.hideYouTubeShorts = hideYouTubeShorts
+        self.hideSponsoredPosts = hideSponsoredPosts
         self.aggregatedTopicCategoryIDs = aggregatedTopicCategoryIDs
         self.groupStreamBySource = groupStreamBySource
         self.perFeedViewOverrides = perFeedViewOverrides
@@ -815,6 +822,7 @@ public struct ReaderPreferences: Codable, Equatable, Sendable {
         autoFetchFullTextWhenShort = try c.decodeIfPresent(Bool.self, forKey: .autoFetchFullTextWhenShort) ?? true
         dedupeEnabled = try c.decodeIfPresent(Bool.self, forKey: .dedupeEnabled) ?? true
         hideYouTubeShorts = try c.decodeIfPresent(Bool.self, forKey: .hideYouTubeShorts) ?? true
+        hideSponsoredPosts = try c.decodeIfPresent(Bool.self, forKey: .hideSponsoredPosts) ?? true
         aggregatedTopicCategoryIDs = try c.decodeIfPresent(Set<Int>.self, forKey: .aggregatedTopicCategoryIDs) ?? []
         groupStreamBySource = try c.decodeIfPresent(Bool.self, forKey: .groupStreamBySource) ?? true
         perFeedViewOverrides = try c.decodeIfPresent([Int: FeedViewMode].self, forKey: .perFeedViewOverrides) ?? [:]

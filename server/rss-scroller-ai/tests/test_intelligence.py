@@ -573,3 +573,24 @@ def test_x_feed_url_cleaning_and_grammar():
     assert "View on X" not in out_html
     assert "Quoted @levelsio" in out_html
     assert "<ul>" not in out_html
+
+
+def test_sponsor_ad_filter_precision():
+    from app.sync_worker import is_sponsored_ad
+
+    assert is_sponsored_ad("(Sponsor) Obscura VPN", "https://sixcolors.com/sponsor/2026/12/obscura-vpn-2/")
+    assert is_sponsored_ad("(Sponsor) Obscura VPN: What if Private Relay worked for every app?", "https://sixcolors.com/feed-only/2026/12/obscura-vpn/")
+    assert is_sponsored_ad("[Sponsor] WorkOS: Give AI Agents Their Own Identity", "https://www.agentauth.com/")
+    assert is_sponsored_ad("[Sponsor] Queue: Your New Contacts App", "https://queue.community/?ref=df-post")
+    assert is_sponsored_ad("Sponsored: Better Mac Backups", "https://example.com/post")
+    assert is_sponsored_ad("Regular Title", "https://example.com/paid-post/foo")
+    assert is_sponsored_ad("Obscura", "https://example.com/p", "My thanks to Obscura for sponsoring this week.")
+
+    assert not is_sponsored_ad("Apple ends sponsor deal with Formula 1", "https://theverge.com/2026/12/apple-f1")
+    assert not is_sponsored_ad("How podcast sponsors work", "https://example.com/article", "Long reporting. " * 100)
+    assert not is_sponsored_ad("My favorite iPhone Duo accessories", "https://sixcolors.com/post/2026/12/iphone-duo/")
+    assert not is_sponsored_ad(
+        "(Podcast) The Rebound 630: Get Your Kvetch In",
+        "https://sixcolors.com/podcast/2026/12/the-rebound-630-get-your-kvetch-in/",
+        "This Week's Sponsor Obscura VPN. We discuss 27.3 updates.",
+    )

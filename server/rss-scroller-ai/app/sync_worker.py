@@ -24,6 +24,55 @@ from .youtube import extract_video_id, get_or_build_youtube_summary, is_youtube_
 logger = logging.getLogger("rss-scroller-ai.sync")
 
 
+SPONSOR_TITLE_PREFIX_TAG_RE = re.compile(
+    r"^\s*[\(\[]\s*(?:sponsor(?:ed)?|ad|advert(?:isement)?|promoted|partner(?:ed)?(?:\s+content)?|paid\s+post)\s*[\)\]]",
+    re.I,
+)
+SPONSOR_TITLE_COLON_RE = re.compile(
+    r"^\s*(?:sponsor(?:ed)?|sponsored\s+post|partner\s+content|paid\s+post|advertisement)\s*[:\-–—]",
+    re.I,
+)
+SPONSOR_TITLE_TRAILING_TAG_RE = re.compile(
+    r"\s*[\(\[]\s*(?:sponsor(?:ed)?|ad|paid\s+post)\s*[\)\]]\s*$",
+    re.I,
+)
+SPONSOR_URL_PATH_RE = re.compile(
+    r"/(?:sponsor|sponsors|sponsored|sponsored-post|sponsored-content|paid-post|partner-content|advertorial)(?:/|$)",
+    re.I,
+)
+SPONSOR_SHORT_DISCLOSURE_RE = re.compile(
+    r"^(?:(?:my\s+)?thanks\s+to\s+.{1,80}\s+for\s+sponsoring\b|(?:this\s+week['’]s|today['’]s|our)\s+sponsor\b|sponsored\s+by\b)",
+    re.I,
+)
+
+
+PODCAST_INDICATOR_RE = re.compile(
+    r"^\s*[\(\[]\s*podcast\s*[\)\]]|/(?:podcast|podcasts|episodes?)(?:/|$)",
+    re.I,
+)
+
+
+def is_sponsored_ad(title: str, url: str, plain_text: str = "") -> bool:
+    t = str(title or "").strip()
+    if t and (
+        SPONSOR_TITLE_PREFIX_TAG_RE.search(t)
+        or SPONSOR_TITLE_COLON_RE.search(t)
+        or SPONSOR_TITLE_TRAILING_TAG_RE.search(t)
+    ):
+        return True
+    u = str(url or "").strip()
+    if u:
+        if SPONSOR_URL_PATH_RE.search(u):
+            return True
+        if "sixcolors.com/feed-only/" in u.lower() and ("sponsor" in t.lower() or "sponsor" in (plain_text or "").lower()):
+            return True
+    is_podcast = bool(PODCAST_INDICATOR_RE.search(t) or PODCAST_INDICATOR_RE.search(u))
+    p = str(plain_text or "").strip()
+    if not is_podcast and p and len(p) < 900 and SPONSOR_SHORT_DISCLOSURE_RE.search(p):
+        return True
+    return False
+
+
 def html_to_plain_text(html: str) -> str:
     if not html:
         return ""
@@ -104,6 +153,25 @@ async def run_sync_cycle(
                 resp.raise_for_status()
                 entries = resp.json().get("entries") or []
                 normalized = [normalize_miniflux_entry(e) for e in entries]
+                sponsored_unread_ids = [
+                    int(a["id"])
+                    for a in normalized
+                    if a.get("status") == "unread" and is_sponsored_ad(a.get("title", ""), a.get("url", ""), a.get("plain_text", ""))
+                ]
+                if sponsored_unread_ids:
+                    sponsored_set = set(sponsored_unread_ids)
+                    for a in normalized:
+                        if int(a["id"]) in sponsored_set:
+                            a["status"] = "read"
+                    try:
+                        await client.put(
+                            f"{settings.miniflux_url}/v1/entries",
+                            json={"entry_ids": sponsored_unread_ids, "status": "read"},
+                            headers={"X-Auth-Token": settings.miniflux_api_key},
+                        )
+                        logger.info("Auto-marked %d sponsored RSS entries read", len(sponsored_unread_ids))
+                    except Exception as exc:
+                        logger.warning("Could not mark sponsored entries read in Miniflux: %s", exc)
                 store.upsert_articles(normalized)
                 pulled = len(normalized)
         except Exception as exc:

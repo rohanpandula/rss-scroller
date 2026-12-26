@@ -156,7 +156,7 @@ struct LeftDrawerView: View {
             actionDrawerRow(
                 title: "Triage",
                 systemImage: "rectangle.stack",
-                count: store.triageQueue(bucket: .mustRead).count
+                count: store.triageMustReadCount
             ) {
                 if !isSidebarMode { store.isDrawerOpen = false }
                 store.isShowingTriage = true

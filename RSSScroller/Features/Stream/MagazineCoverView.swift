@@ -466,13 +466,26 @@ private struct CoverSwipeCard<Content: View>: View {
     let entry: RSSEntry
     let onTap: () -> Void
     let onDigDeeper: () -> Void
-    @ViewBuilder let content: () -> Content
+    let content: Content
+
+    init(
+        entry: RSSEntry,
+        onTap: @escaping () -> Void,
+        onDigDeeper: @escaping () -> Void,
+        @ViewBuilder content: () -> Content
+    ) {
+        self.entry = entry
+        self.onTap = onTap
+        self.onDigDeeper = onDigDeeper
+        self.content = content()
+    }
 
     @Environment(ScrollerStore.self) private var store
     @Environment(\.classicPalette) private var palette
 
     @State private var offsetX: CGFloat = 0
     @State private var lockedLeft = false
+    @State private var dragLockBaselineX: CGFloat = 0
     @State private var thresholdFired = false
 
     private let triggerDistance: CGFloat = -48
@@ -495,14 +508,14 @@ private struct CoverSwipeCard<Content: View>: View {
                 )
             }
 
-            content()
+            content
                 .offset(x: offsetX)
                 .contentShape(Rectangle())
                 .onTapGesture {
                     if abs(offsetX) < 4 {
                         onTap()
                     } else {
-                        withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) { offsetX = 0 }
+                        withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 360, damping: 32)) { offsetX = 0 }
                     }
                 }
                 .simultaneousGesture(leftDigGesture)
@@ -547,26 +560,31 @@ private struct CoverSwipeCard<Content: View>: View {
     }
 
     private var leftDigGesture: some Gesture {
-        DragGesture(minimumDistance: 18)
+        DragGesture(minimumDistance: 14)
             .onChanged { value in
                 let dx = value.translation.width
                 let dy = value.translation.height
                 if !lockedLeft {
-                    guard dx < 0 && abs(dx) > abs(dy) * 1.35 else { return }
+                    guard dx < 0 && abs(dx) > abs(dy) * 1.3 else { return }
                     lockedLeft = true
+                    dragLockBaselineX = dx
                 }
-                let clamped = max(-72, min(0, dx * 0.65))
+                let adjusted = dx - dragLockBaselineX
+                let clamped = max(-72, min(0, adjusted * 0.65))
                 offsetX = clamped
                 if clamped <= triggerDistance && !thresholdFired {
                     Haptics.actionThreshold()
                     thresholdFired = true
                 }
             }
-            .onEnded { _ in
+            .onEnded { value in
                 let shouldOpen = lockedLeft && offsetX <= triggerDistance
+                let remaining = max(40, abs(offsetX))
+                let initialVelocity = min(8.0, abs(value.velocity.width) / remaining)
                 lockedLeft = false
+                dragLockBaselineX = 0
                 thresholdFired = false
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.88)) {
+                withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 360, damping: 32, initialVelocity: initialVelocity)) {
                     offsetX = 0
                 }
                 if shouldOpen {

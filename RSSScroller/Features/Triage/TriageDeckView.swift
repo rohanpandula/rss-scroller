@@ -8,19 +8,31 @@ struct TriageDeckView: View {
     @Environment(\.dismiss) private var dismiss
 
     @State private var selectedBucket: TriageBucket? = nil
-    @State private var dragOffset: CGSize = .zero
     @State private var processedCount: Int = 0
     @State private var isProcessing = false
+    @State private var programDismissAction: DeckAction? = nil
     @State private var cardUndoID: UUID?
     @State private var initialTotal: Int = 0
 
-    private var queue: [RSSEntry] { store.triageQueue(bucket: selectedBucket) }
-    private var skipCount: Int { store.triageQueue(bucket: .skip).count }
-
     var body: some View {
+        let allUnread = store.triageQueue(bucket: nil)
+        let bucketCounts: [TriageBucket: Int] = {
+            var map: [TriageBucket: Int] = [:]
+            for e in allUnread {
+                let b = store.triageScores[e.id]?.bucket ?? .skim
+                map[b, default: 0] += 1
+            }
+            return map
+        }()
+        let queue: [RSSEntry] = {
+            guard let selectedBucket else { return allUnread }
+            return allUnread.filter { (store.triageScores[$0.id]?.bucket ?? .skim) == selectedBucket }
+        }()
+        let skipCount = bucketCounts[.skip] ?? 0
+
         NavigationStack {
             VStack(spacing: 0) {
-                bucketBar
+                bucketBar(allCount: allUnread.count, bucketCounts: bucketCounts)
 
                 Divider().overlay(palette.hairline)
 
@@ -31,7 +43,7 @@ struct TriageDeckView: View {
                     }
                 } else if metrics.usesTabletopSplit, let top = queue.first {
                     VStack(spacing: 0) {
-                        triageCard(entry: top, isTop: true)
+                        triageCard(entry: top)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 10)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -40,7 +52,7 @@ struct TriageDeckView: View {
                             Rectangle().fill(palette.hairline).frame(height: 0.5)
                         }
                         .frame(height: CGFloat(max(20.0, metrics.hingeGutterWidth)))
-                        bottomActionBar(for: top)
+                        bottomActionBar(for: top, queue: queue)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(palette.drawerBackground)
                     }
@@ -48,24 +60,33 @@ struct TriageDeckView: View {
                     ZStack {
                         palette.background
 
-                        // Render top 3 cards stacked
+                        // Render top 3 cards stacked; drag state is isolated inside DraggableTriageCard
                         ForEach(Array(queue.prefix(3).enumerated()).reversed(), id: \.element.id) { idx, entry in
                             let isTop = idx == 0
-                            triageCard(entry: entry, isTop: isTop)
+                            let card = triageCard(entry: entry)
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 14)
                                 .scaleEffect(1.0 - CGFloat(idx) * 0.035)
                                 .offset(y: CGFloat(idx) * 10)
-                                .offset(isTop ? dragOffset : .zero)
-                                .rotationEffect(isTop ? .degrees(Double(dragOffset.width / 22)) : .zero)
                                 .opacity(isTop ? 1.0 : (idx == 1 ? 0.92 : 0.8))
-                                .gesture(isTop ? cardDragGesture(for: entry) : nil)
+                            if isTop {
+                                DraggableTriageCard(
+                                    threshold: CGFloat(metrics.horizontalCardSwipeThreshold),
+                                    accentColor: palette.accent,
+                                    triggeredAction: $programDismissAction,
+                                    content: card,
+                                    onCommit: { action in commitAction(action, on: entry) }
+                                )
+                                .id(entry.id)
+                            } else {
+                                card
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
                     if let top = queue.first {
-                        bottomActionBar(for: top)
+                        bottomActionBar(for: top, queue: queue)
                     }
                 }
             }
@@ -88,21 +109,21 @@ struct TriageDeckView: View {
                 }
             }
             .onAppear {
-                initialTotal = max(1, queue.count)
+                initialTotal = max(1, allUnread.count)
             }
         }
     }
 
-    private var bucketBar: some View {
+    private func bucketBar(allCount: Int, bucketCounts: [TriageBucket: Int]) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                bucketPill(label: "All", count: store.triageQueue(bucket: nil).count, active: selectedBucket == nil) {
+                bucketPill(label: "All", count: allCount, active: selectedBucket == nil) {
                     selectedBucket = nil
                 }
                 ForEach(TriageBucket.allCases) { bucket in
                     bucketPill(
                         label: bucket.label,
-                        count: store.triageQueue(bucket: bucket).count,
+                        count: bucketCounts[bucket] ?? 0,
                         active: selectedBucket == bucket
                     ) {
                         selectedBucket = bucket
@@ -141,7 +162,7 @@ struct TriageDeckView: View {
         .buttonStyle(.plain)
     }
 
-    private func triageCard(entry: RSSEntry, isTop: Bool) -> some View {
+    private func triageCard(entry: RSSEntry) -> some View {
         let pred = store.triageScores[entry.id]
         let bucket = pred?.bucket ?? .skim
         let yt = entry.youtubeVideoID.flatMap { store.youtubeSummaries[$0] }
@@ -246,60 +267,10 @@ struct TriageDeckView: View {
             RoundedRectangle(cornerRadius: 18, style: .continuous)
                 .stroke(palette.hairline, lineWidth: 1)
         }
-        .overlay(alignment: .center) {
-            if isTop { dragStamp }
-        }
-        .shadow(color: .black.opacity(palette.isDark ? 0.35 : 0.09), radius: 14, y: 6)
+        .shadow(color: .black.opacity(palette.isDark ? 0.30 : 0.08), radius: 10, y: 4)
     }
 
-    @ViewBuilder
-    private var dragStamp: some View {
-        if dragOffset.width > 42 {
-            stampPill(text: "SAVE", color: palette.accent, icon: "bookmark.fill")
-        } else if dragOffset.width < -42 {
-            stampPill(text: "SKIP", color: Color(hex: 0x6E767E), icon: "xmark")
-        } else if dragOffset.height < -48 {
-            stampPill(text: "READ", color: palette.accent, icon: "checkmark")
-        }
-    }
-
-    private func stampPill(text: String, color: Color, icon: String) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: icon)
-            Text(text)
-        }
-        .font(.system(size: 20, weight: .black))
-        .foregroundStyle(.white)
-        .padding(.horizontal, 22)
-        .padding(.vertical, 12)
-        .background(color.opacity(0.92), in: Capsule())
-        .shadow(color: .black.opacity(0.18), radius: 10, y: 4)
-    }
-
-    private func cardDragGesture(for entry: RSSEntry) -> some Gesture {
-        let threshold = CGFloat(metrics.horizontalCardSwipeThreshold)
-        return DragGesture(minimumDistance: 10)
-            .onChanged { value in
-                dragOffset = value.translation
-            }
-            .onEnded { value in
-                let dx = value.translation.width
-                let dy = value.translation.height
-                if dx > threshold {
-                    performAction(.save, on: entry)
-                } else if dx < -threshold {
-                    performAction(.skip, on: entry)
-                } else if dy < -110 {
-                    performAction(.read, on: entry)
-                } else {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.85)) {
-                        dragOffset = .zero
-                    }
-                }
-            }
-    }
-
-    private enum DeckAction { case skip, read, save }
+    fileprivate enum DeckAction: Equatable { case skip, read, save }
 
     private func undo() {
         if let cardUndoID, cardUndoID == store.undoBanner?.id { processedCount = max(0, processedCount - 1) }
@@ -307,20 +278,21 @@ struct TriageDeckView: View {
     }
 
     private func performAction(_ action: DeckAction, on entry: RSSEntry) {
+        if metrics.usesTabletopSplit {
+            commitAction(action, on: entry)
+        } else {
+            guard !isProcessing else { return }
+            programDismissAction = action
+        }
+    }
+
+    private func commitAction(_ action: DeckAction, on entry: RSSEntry) {
         guard !isProcessing else { return }
         isProcessing = true
-        let targetOffset: CGSize = switch action {
-        case .save: CGSize(width: 480, height: 0)
-        case .skip: CGSize(width: -480, height: 0)
-        case .read: CGSize(width: 0, height: -620)
-        }
         Haptics.actionThreshold()
-        withAnimation(.easeOut(duration: 0.18)) {
-            dragOffset = targetOffset
-        }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
             isProcessing = false
-            dragOffset = .zero
+            programDismissAction = nil
             guard store.allCachedEntriesByID[entry.id]?.isUnread == true else { return }
             processedCount += 1
             switch action {
@@ -338,7 +310,7 @@ struct TriageDeckView: View {
         }
     }
 
-    private func bottomActionBar(for entry: RSSEntry) -> some View {
+    private func bottomActionBar(for entry: RSSEntry, queue: [RSSEntry]) -> some View {
         ClassicGlassGroup(spacing: 10) {
             HStack(spacing: 14) {
                 Button {
@@ -455,6 +427,99 @@ struct TriageDeckView: View {
         case .mustRead: palette.accent
         case .skim: Color(hex: 0xC98A1C)
         case .skip: palette.metadata
+        }
+    }
+}
+
+/// Isolates high-frequency triage card drag state so 120Hz horizontal/vertical gestures
+/// never re-sort or re-evaluate the triage queue, bucket bar, or cards underneath.
+private struct DraggableTriageCard<Content: View>: View {
+    let threshold: CGFloat
+    let accentColor: Color
+    @Binding var triggeredAction: TriageDeckView.DeckAction?
+    let content: Content
+    let onCommit: (TriageDeckView.DeckAction) -> Void
+
+    @State private var dragOffset: CGSize = .zero
+    @State private var isDismissing = false
+
+    var body: some View {
+        content
+            .compositingGroup()
+            .overlay(alignment: .center) {
+                dragStamp
+            }
+            .offset(dragOffset)
+            .rotationEffect(.degrees(Double(dragOffset.width / 22)))
+            .gesture(cardDragGesture)
+            .onChange(of: triggeredAction) { _, action in
+                guard let action, !isDismissing else { return }
+                flyOut(action, velocity: 0)
+            }
+    }
+
+    @ViewBuilder
+    private var dragStamp: some View {
+        if dragOffset.width > 42 {
+            stampPill(text: "SAVE", color: accentColor, icon: "bookmark.fill")
+        } else if dragOffset.width < -42 {
+            stampPill(text: "SKIP", color: Color(hex: 0x6E767E), icon: "xmark")
+        } else if dragOffset.height < -48 {
+            stampPill(text: "READ", color: accentColor, icon: "checkmark")
+        }
+    }
+
+    private func stampPill(text: String, color: Color, icon: String) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: icon)
+            Text(text)
+        }
+        .font(.system(size: 20, weight: .black))
+        .foregroundStyle(.white)
+        .padding(.horizontal, 22)
+        .padding(.vertical, 12)
+        .background(color.opacity(0.92), in: Capsule())
+    }
+
+    private var cardDragGesture: some Gesture {
+        DragGesture(minimumDistance: 8)
+            .onChanged { value in
+                guard !isDismissing else { return }
+                dragOffset = value.translation
+            }
+            .onEnded { value in
+                guard !isDismissing else { return }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                let vx = value.velocity.width
+                let vy = value.velocity.height
+                if dx > threshold || vx > 750 {
+                    flyOut(.save, velocity: abs(vx))
+                } else if dx < -threshold || vx < -750 {
+                    flyOut(.skip, velocity: abs(vx))
+                } else if dy < -105 || vy < -750 {
+                    flyOut(.read, velocity: abs(vy))
+                } else {
+                    withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 360, damping: 30)) {
+                        dragOffset = .zero
+                    }
+                }
+            }
+    }
+
+    private func flyOut(_ action: TriageDeckView.DeckAction, velocity: CGFloat) {
+        isDismissing = true
+        let target: CGSize = switch action {
+        case .save: CGSize(width: 520, height: 0)
+        case .skip: CGSize(width: -520, height: 0)
+        case .read: CGSize(width: 0, height: -640)
+        }
+        let duration = velocity > 900 ? 0.13 : 0.17
+        withAnimation(.easeOut(duration: duration)) {
+            dragOffset = target
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
+            onCommit(action)
         }
     }
 }

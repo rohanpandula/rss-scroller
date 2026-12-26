@@ -50,6 +50,7 @@ struct SettingsView: View {
 
                 Section("Intelligence") {
                     Toggle("Dedupe Stories Across Feeds", isOn: $store.preferences.dedupeEnabled)
+                    Toggle("Hide Sponsored Posts & Ads", isOn: $store.preferences.hideSponsoredPosts)
                     Toggle("Hide YouTube Shorts", isOn: $store.preferences.hideYouTubeShorts)
                     HStack {
                         Text("Preference Sync")

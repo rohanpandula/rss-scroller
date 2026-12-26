@@ -52,6 +52,62 @@ public enum HTMLContentParser {
         "beacon"
     ]
 
+    private final class ParserCache: @unchecked Sendable {
+        let snippets = NSCache<NSString, NSString>()
+        let heroURLs = NSCache<NSString, NSString>()
+        static let nilSentinel = "__NONE__"
+
+        init() {
+            snippets.countLimit = 800
+            heroURLs.countLimit = 800
+        }
+    }
+
+    private static let cache = ParserCache()
+
+    private static let imgRegex = try? NSRegularExpression(
+        pattern: "<img\\b[^>]*>",
+        options: [.caseInsensitive, .dotMatchesLineSeparators]
+    )
+    private static let tokenizerRegex = try? NSRegularExpression(
+        pattern: "(<!--.*?-->|<[^>]+>)",
+        options: [.dotMatchesLineSeparators]
+    )
+    private static let numericEntityRegex = try? NSRegularExpression(
+        pattern: "&#(x?[0-9A-Fa-f]+);"
+    )
+    private static let attrRegex = try? NSRegularExpression(
+        pattern: "([a-zA-Z0-9_-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))"
+    )
+    private static let nonContentBlockRegexes: [NSRegularExpression] = ["script", "style", "noscript", "svg", "iframe"].compactMap { tag in
+        try? NSRegularExpression(
+            pattern: "<\(tag)\\b[^>]*>.*?</\(tag)>",
+            options: [.caseInsensitive, .dotMatchesLineSeparators]
+        )
+    }
+    private static let blockBreakRegex = try? NSRegularExpression(
+        pattern: "<br\\s*/?>|</p>|</div>|</li>|</h[1-6]>|</blockquote>",
+        options: [.caseInsensitive]
+    )
+    private static let stripTagRegex = try? NSRegularExpression(
+        pattern: "<[^>]+>",
+        options: [.caseInsensitive]
+    )
+    private static let boilerplateRegexes: [NSRegularExpression] = [
+        "\\bArticle URL:\\s*https?://\\S+",
+        "\\bComments URL:\\s*https?://\\S+",
+        "\\bPoints:\\s*\\d+",
+        "#\\s*Comments:\\s*\\d+",
+        "\\bsubmitted by\\s+/u/\\S+",
+        "\\[(?:link|comments)\\]"
+    ].compactMap { pattern in
+        try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive])
+    }
+
+    private static func cacheKey(prefix: String, html: String) -> NSString {
+        "\(prefix):\(html.count):\(html.hashValue):\(html.prefix(48))" as NSString
+    }
+
     public static func extractHeroImageURL(
         html: String,
         enclosures: [RSSEnclosure] = [],
@@ -66,10 +122,11 @@ public enum HTMLContentParser {
             }
         }
 
-        let imgRegex = try? NSRegularExpression(
-            pattern: "<img\\b[^>]*>",
-            options: [.caseInsensitive, .dotMatchesLineSeparators]
-        )
+        let key = cacheKey(prefix: baseURL?.absoluteString ?? "", html: html)
+        if enclosures.isEmpty, let cached = cache.heroURLs.object(forKey: key) as String? {
+            return cached == ParserCache.nilSentinel ? nil : URL(string: cached)
+        }
+
         let nsHTML = html as NSString
         let matches = imgRegex?.matches(in: html, range: NSRange(location: 0, length: nsHTML.length)) ?? []
 
@@ -89,30 +146,34 @@ public enum HTMLContentParser {
                       !isTrackingImage(url: resolved, attributes: attrs) else {
                     continue
                 }
+                if enclosures.isEmpty {
+                    cache.heroURLs.setObject(resolved.absoluteString as NSString, forKey: key)
+                }
                 return resolved
             }
+        }
+        if enclosures.isEmpty {
+            cache.heroURLs.setObject(ParserCache.nilSentinel as NSString, forKey: key)
         }
         return nil
     }
 
     public static func extractPlainTextSnippet(html: String, maxLength: Int = 220) -> String {
         guard !html.isEmpty else { return "" }
+        let key = cacheKey(prefix: "\(maxLength)", html: html)
+        if let cached = cache.snippets.object(forKey: key) {
+            return cached as String
+        }
+
         var cleaned = stripNonContentBlocks(html)
-        cleaned = replaceRegex(
-            pattern: "<br\\s*/?>|</p>|</div>|</li>|</h[1-6]>|</blockquote>",
-            in: cleaned,
-            with: " "
-        )
-        cleaned = replaceRegex(pattern: "<[^>]+>", in: cleaned, with: "")
+        cleaned = applyRegex(blockBreakRegex, in: cleaned, with: " ")
+        cleaned = applyRegex(stripTagRegex, in: cleaned, with: "")
         cleaned = decodeHTMLEntities(cleaned)
 
         // Strip common aggregator RSS boilerplate (Hacker News, Reddit, X)
-        cleaned = replaceRegex(pattern: "\\bArticle URL:\\s*https?://\\S+", in: cleaned, with: "")
-        cleaned = replaceRegex(pattern: "\\bComments URL:\\s*https?://\\S+", in: cleaned, with: "")
-        cleaned = replaceRegex(pattern: "\\bPoints:\\s*\\d+", in: cleaned, with: "")
-        cleaned = replaceRegex(pattern: "#\\s*Comments:\\s*\\d+", in: cleaned, with: "")
-        cleaned = replaceRegex(pattern: "\\bsubmitted by\\s+/u/\\S+", in: cleaned, with: "")
-        cleaned = replaceRegex(pattern: "\\[(?:link|comments)\\]", in: cleaned, with: "")
+        for rx in boilerplateRegexes {
+            cleaned = applyRegex(rx, in: cleaned, with: "")
+        }
         cleaned = XPostFormatter.stripXBoilerplate(in: cleaned)
 
         let collapsed = cleaned
@@ -122,19 +183,28 @@ public enum HTMLContentParser {
 
         // If only punctuation or bare URLs remain after stripping boilerplate, drop snippet
         if collapsed.isEmpty || collapsed.range(of: "^[\\p{P}\\s]+$", options: .regularExpression) != nil {
+            cache.snippets.setObject("" as NSString, forKey: key)
             return ""
         }
         if collapsed.range(of: "^https?://\\S+$", options: [.regularExpression, .caseInsensitive]) != nil {
+            cache.snippets.setObject("" as NSString, forKey: key)
             return ""
         }
 
-        guard maxLength > 0, collapsed.count > maxLength else { return collapsed }
-        let cutoff = collapsed.index(collapsed.startIndex, offsetBy: maxLength)
-        let prefix = String(collapsed[..<cutoff])
-        if let lastSpace = prefix.lastIndex(of: " "), prefix.distance(from: prefix.startIndex, to: lastSpace) > maxLength / 2 {
-            return String(prefix[..<lastSpace]).trimmingCharacters(in: .punctuationCharacters.union(.whitespaces)) + "…"
+        let result: String
+        if maxLength > 0, collapsed.count > maxLength {
+            let cutoff = collapsed.index(collapsed.startIndex, offsetBy: maxLength)
+            let prefix = String(collapsed[..<cutoff])
+            if let lastSpace = prefix.lastIndex(of: " "), prefix.distance(from: prefix.startIndex, to: lastSpace) > maxLength / 2 {
+                result = String(prefix[..<lastSpace]).trimmingCharacters(in: .punctuationCharacters.union(.whitespaces)) + "…"
+            } else {
+                result = prefix.trimmingCharacters(in: .whitespaces) + "…"
+            }
+        } else {
+            result = collapsed
         }
-        return prefix.trimmingCharacters(in: .whitespaces) + "…"
+        cache.snippets.setObject(result as NSString, forKey: key)
+        return result
     }
 
     public static func parseArticleBlocks(html: String, baseURL: URL? = nil) -> [ArticleBlock] {
@@ -146,10 +216,7 @@ public enum HTMLContentParser {
             return plainTextParagraphs(from: cleaned)
         }
 
-        let tokenizer = try? NSRegularExpression(
-            pattern: "(<!--.*?-->|<[^>]+>)",
-            options: [.dotMatchesLineSeparators]
-        )
+        let tokenizer = tokenizerRegex
         let ns = cleaned as NSString
         let matches = tokenizer?.matches(in: cleaned, range: NSRange(location: 0, length: ns.length)) ?? []
 
@@ -443,8 +510,7 @@ public enum HTMLContentParser {
         }
 
         // Numeric entities: decimal &#123; and hex &#x1F600;
-        let regex = try? NSRegularExpression(pattern: "&#(x?[0-9A-Fa-f]+);")
-        if let regex {
+        if let regex = numericEntityRegex {
             let ns = result as NSString
             let matches = regex.matches(in: result, range: NSRange(location: 0, length: ns.length))
             var mutable = result
@@ -529,27 +595,16 @@ public enum HTMLContentParser {
     }
 
     private static func stripNonContentBlocks(_ html: String) -> String {
+        guard html.contains("<") else { return html }
         var output = html
-        for tag in ["script", "style", "noscript", "svg", "iframe"] {
-            output = replaceRegex(
-                pattern: "<\(tag)\\b[^>]*>.*?</\(tag)>",
-                in: output,
-                with: "",
-                options: [.caseInsensitive, .dotMatchesLineSeparators]
-            )
+        for rx in nonContentBlockRegexes {
+            output = applyRegex(rx, in: output, with: "")
         }
         return output
     }
 
-    private static func replaceRegex(
-        pattern: String,
-        in input: String,
-        with replacement: String,
-        options: NSRegularExpression.Options = [.caseInsensitive]
-    ) -> String {
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: options) else {
-            return input
-        }
+    private static func applyRegex(_ regex: NSRegularExpression?, in input: String, with replacement: String) -> String {
+        guard let regex, !input.isEmpty else { return input }
         return regex.stringByReplacingMatches(
             in: input,
             range: NSRange(location: 0, length: (input as NSString).length),
@@ -565,9 +620,7 @@ public enum HTMLContentParser {
     }
 
     private static func parseAttributes(in tag: String) -> [String: String] {
-        guard let regex = try? NSRegularExpression(
-            pattern: "([a-zA-Z0-9_-]+)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s>]+))"
-        ) else { return [:] }
+        guard let regex = attrRegex else { return [:] }
         let ns = tag as NSString
         var attrs: [String: String] = [:]
         for match in regex.matches(in: tag, range: NSRange(location: 0, length: ns.length)) {

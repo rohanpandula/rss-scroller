@@ -225,4 +225,70 @@ final class HTMLContentParserTests: XCTestCase {
         XCTAssertFalse(snippet.contains("View on X"))
         XCTAssertTrue(snippet.contains("Finally got @buk57"))
     }
+
+    func testSponsorFilterDetectsAdsAndAvoidsFalsePositives() {
+        // Real Six Colors & Daring Fireball sponsor entries
+        XCTAssertTrue(SponsorFilter.isSponsoredAd(
+            title: "(Sponsor) Obscura VPN",
+            url: "https://sixcolors.com/sponsor/2026/12/obscura-vpn-2/"
+        ))
+        XCTAssertTrue(SponsorFilter.isSponsoredAd(
+            title: "(Sponsor) Obscura VPN: What if Private Relay worked for every app?",
+            url: "https://sixcolors.com/feed-only/2026/12/obscura-vpn-what-if-private-relay-worked-for-every-app-2/"
+        ))
+        XCTAssertTrue(SponsorFilter.isSponsoredAd(
+            title: "[Sponsor] WorkOS: Give AI Agents Their Own Identity",
+            url: "https://www.agentauth.com/"
+        ))
+        XCTAssertTrue(SponsorFilter.isSponsoredAd(
+            title: "[Sponsor] Queue: Your New Contacts App",
+            url: "https://queue.community/?ref=df-post"
+        ))
+        XCTAssertTrue(SponsorFilter.isSponsoredAd(
+            title: "Sponsored: Better backups for Mac",
+            url: "https://example.com/mac-backup"
+        ))
+        XCTAssertTrue(SponsorFilter.isSponsoredAd(
+            title: "Paid tool review",
+            url: "https://example.com/paid-post/acme-cloud"
+        ))
+        XCTAssertTrue(SponsorFilter.isSponsoredAd(
+            title: "Obscura VPN",
+            url: "https://example.com/obscura",
+            contentHTML: "<p>My thanks to Obscura VPN for sponsoring this week’s site. Try it free for 30 days.</p>"
+        ))
+        XCTAssertTrue(SponsorFilter.isSponsoredAd(
+            title: "Some Post (Ad)",
+            url: "https://example.com/post"
+        ))
+
+        // Must NOT false-positive on real editorial articles mentioning sponsors
+        XCTAssertFalse(SponsorFilter.isSponsoredAd(
+            title: "Apple ends sponsor deal with Formula 1 broadcast partner",
+            url: "https://theverge.com/2026/12/apple-f1-sponsor",
+            contentHTML: "<p>After three seasons, Apple decided not to renew its sponsorship package with F1.</p>"
+        ))
+        XCTAssertFalse(SponsorFilter.isSponsoredAd(
+            title: "How podcast sponsors measure return on ad spend",
+            url: "https://example.com/podcast-sponsors",
+            contentHTML: "<p>" + String(repeating: "Detailed industry reporting on podcast ads and attribution. ", count: 25) + "</p>"
+        ))
+        XCTAssertFalse(SponsorFilter.isSponsoredAd(
+            title: "My favorite and least favorite iPhone Duo accessories so far",
+            url: "https://sixcolors.com/post/2026/12/my-favorite-and-least-favorite-iphone-duo-accessories-so-far/"
+        ))
+        // Podcast episodes with show-note sponsor reads must NOT be filtered as ads
+        XCTAssertFalse(SponsorFilter.isSponsoredAd(
+            title: "(Podcast) The Rebound 630: Get Your Kvetch In",
+            url: "https://sixcolors.com/podcast/2026/12/the-rebound-630-get-your-kvetch-in/",
+            contentHTML: "<p>This Week's Sponsor Obscura VPN. We discuss the 27.3 updates.</p>"
+        ))
+    }
+
+    func testReaderPreferencesDefaultHideSponsoredPostsTrue() throws {
+        let legacyJSON = #"{"scrollMode":"pagedStack","defaultView":"magazine"}"#.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(ReaderPreferences.self, from: legacyJSON)
+        XCTAssertTrue(decoded.hideSponsoredPosts)
+        XCTAssertTrue(decoded.hideYouTubeShorts)
+    }
 }

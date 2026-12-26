@@ -6,8 +6,6 @@ struct ClassicRootShellView: View {
     @Environment(\.classicPalette) private var palette
     @Environment(\.duoLayout) private var metrics
 
-    @State private var drawerDragOffset: CGFloat = 0
-    @State private var isDraggingDrawer = false
     @State private var isSidebarVisible = true
     @State private var forceFullScreenReader = false
 
@@ -172,44 +170,27 @@ struct ClassicRootShellView: View {
         let leftWidth = CGFloat(metrics.leftPaneWidth)
         let gutterWidth = CGFloat(metrics.hingeGutterWidth)
         let drawerWidth = min(leftWidth * 0.88, 300)
-        let openProgress = effectiveDrawerProgress(drawerWidth: drawerWidth)
 
         return HStack(spacing: 0) {
-            ZStack(alignment: .leading) {
-                StreamContainerView(onToggleNavigation: {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+            DrawerOverlayHost(
+                drawerWidth: drawerWidth,
+                isOpen: Binding(
+                    get: { store.isDrawerOpen },
+                    set: { store.isDrawerOpen = $0 }
+                ),
+                allowEdgeOpen: true,
+                parallaxFactor: 0,
+                scrimColor: palette.scrim,
+                main: StreamContainerView(onToggleNavigation: {
+                    withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 360, damping: 34)) {
                         store.isDrawerOpen.toggle()
                     }
                 })
-                .frame(width: leftWidth)
-                .overlay {
-                    if openProgress > 0.001 {
-                        palette.scrim
-                            .opacity(openProgress)
-                            .ignoresSafeArea()
-                            .onTapGesture {
-                                withAnimation(.spring(response: 0.26, dampingFraction: 0.92)) {
-                                    store.isDrawerOpen = false
-                                }
-                            }
-                    }
-                }
-
-                if !store.isDrawerOpen {
-                    Color.clear
-                        .frame(width: 24)
-                        .contentShape(Rectangle())
-                        .gesture(leftEdgeOpenGesture(drawerWidth: drawerWidth))
-                }
-
-                LeftDrawerView(isSidebarMode: false)
+                .frame(width: leftWidth),
+                drawer: LeftDrawerView(isSidebarMode: false)
                     .frame(width: drawerWidth)
                     .background(palette.drawerBackground.ignoresSafeArea())
-                    .offset(x: -drawerWidth + openProgress * drawerWidth)
-                    .shadow(color: .black.opacity(openProgress * 0.22), radius: 14, x: 4, y: 0)
-                    .gesture(drawerCloseGesture(drawerWidth: drawerWidth))
-                    .allowsHitTesting(store.isDrawerOpen || isDraggingDrawer)
-            }
+            )
             .frame(width: leftWidth)
             .clipped()
 
@@ -237,59 +218,56 @@ struct ClassicRootShellView: View {
         let showPersistentSidebar = metrics.usesThreeColumnLayout && isSidebarVisible
         let usesOverlayDrawer = !metrics.usesThreeColumnLayout
         let drawerWidth = min(296, CGFloat(metrics.width) * 0.42)
-        let openProgress = effectiveDrawerProgress(drawerWidth: drawerWidth)
 
-        return ZStack(alignment: .leading) {
-            HStack(spacing: 0) {
-                if showPersistentSidebar {
-                    LeftDrawerView(isSidebarMode: true)
-                        .frame(width: sidebarW)
-                        .overlay(alignment: .trailing) {
-                            Rectangle().fill(palette.hairline).frame(width: 0.5)
-                        }
-                        .transition(.move(edge: .leading))
-                }
-
-                StreamContainerView(onToggleNavigation: {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.9)) {
-                        if metrics.usesThreeColumnLayout {
-                            isSidebarVisible.toggle()
-                        } else {
-                            store.isDrawerOpen.toggle()
-                        }
+        let mainContent = HStack(spacing: 0) {
+            if showPersistentSidebar {
+                LeftDrawerView(isSidebarMode: true)
+                    .frame(width: sidebarW)
+                    .overlay(alignment: .trailing) {
+                        Rectangle().fill(palette.hairline).frame(width: 0.5)
                     }
+                    .transition(.move(edge: .leading))
+            }
+
+            StreamContainerView(onToggleNavigation: {
+                withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 360, damping: 34)) {
+                    if metrics.usesThreeColumnLayout {
+                        isSidebarVisible.toggle()
+                    } else {
+                        store.isDrawerOpen.toggle()
+                    }
+                }
+            })
+            .frame(width: metrics.usesSplitReaderPane ? streamW : nil)
+            .frame(maxWidth: metrics.usesSplitReaderPane ? nil : .infinity, maxHeight: .infinity)
+
+            if metrics.usesSplitReaderPane {
+                Rectangle().fill(palette.hairline).frame(width: 0.5)
+                InlineReaderPaneView(onExpandFullScreen: {
+                    forceFullScreenReader = true
                 })
-                .frame(width: metrics.usesSplitReaderPane ? streamW : nil)
-                .frame(maxWidth: metrics.usesSplitReaderPane ? nil : .infinity, maxHeight: .infinity)
-
-                if metrics.usesSplitReaderPane {
-                    Rectangle().fill(palette.hairline).frame(width: 0.5)
-                    InlineReaderPaneView(onExpandFullScreen: {
-                        forceFullScreenReader = true
-                    })
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
+        }
 
-            if usesOverlayDrawer && openProgress > 0.001 {
-                palette.scrim
-                    .opacity(openProgress)
-                    .ignoresSafeArea()
-                    .onTapGesture {
-                        withAnimation(.spring(response: 0.26, dampingFraction: 0.92)) {
-                            store.isDrawerOpen = false
-                        }
-                    }
-            }
-
+        return Group {
             if usesOverlayDrawer {
-                LeftDrawerView(isSidebarMode: false)
-                    .frame(width: drawerWidth)
-                    .background(palette.drawerBackground.ignoresSafeArea())
-                    .offset(x: -drawerWidth + openProgress * drawerWidth)
-                    .shadow(color: .black.opacity(openProgress * 0.24), radius: 16, x: 4, y: 0)
-                    .gesture(drawerCloseGesture(drawerWidth: drawerWidth))
-                    .allowsHitTesting(store.isDrawerOpen || isDraggingDrawer)
+                DrawerOverlayHost(
+                    drawerWidth: drawerWidth,
+                    isOpen: Binding(
+                        get: { store.isDrawerOpen },
+                        set: { store.isDrawerOpen = $0 }
+                    ),
+                    allowEdgeOpen: store.activeReaderEntryID == nil,
+                    parallaxFactor: 0,
+                    scrimColor: palette.scrim,
+                    main: mainContent,
+                    drawer: LeftDrawerView(isSidebarMode: false)
+                        .frame(width: drawerWidth)
+                        .background(palette.drawerBackground.ignoresSafeArea())
+                )
+            } else {
+                mainContent
             }
         }
         .background(palette.background)
@@ -299,44 +277,26 @@ struct ClassicRootShellView: View {
 
     private var compactShell: some View {
         let drawerWidth = min(CGFloat(metrics.width) * 0.82, 312)
-        let openProgress = effectiveDrawerProgress(drawerWidth: drawerWidth)
 
-        return ZStack(alignment: .leading) {
-            StreamContainerView(onToggleNavigation: {
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+        return DrawerOverlayHost(
+            drawerWidth: drawerWidth,
+            isOpen: Binding(
+                get: { store.isDrawerOpen },
+                set: { store.isDrawerOpen = $0 }
+            ),
+            allowEdgeOpen: store.activeReaderEntryID == nil,
+            parallaxFactor: 0.18,
+            scrimColor: palette.scrim,
+            main: StreamContainerView(onToggleNavigation: {
+                withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 360, damping: 34)) {
                     store.isDrawerOpen.toggle()
                 }
             })
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .offset(x: openProgress * (drawerWidth * 0.22))
-            .overlay {
-                if openProgress > 0.001 {
-                    palette.scrim
-                        .opacity(openProgress)
-                        .ignoresSafeArea()
-                        .onTapGesture {
-                            withAnimation(.spring(response: 0.26, dampingFraction: 0.92)) {
-                                store.isDrawerOpen = false
-                            }
-                        }
-                }
-            }
-
-            if !store.isDrawerOpen && store.activeReaderEntryID == nil {
-                Color.clear
-                    .frame(width: 24)
-                    .contentShape(Rectangle())
-                    .gesture(leftEdgeOpenGesture(drawerWidth: drawerWidth))
-            }
-
-            LeftDrawerView(isSidebarMode: false)
+            .frame(maxWidth: .infinity, maxHeight: .infinity),
+            drawer: LeftDrawerView(isSidebarMode: false)
                 .frame(width: drawerWidth)
                 .background(palette.drawerBackground.ignoresSafeArea())
-                .offset(x: -drawerWidth + openProgress * drawerWidth)
-                .shadow(color: Color.black.opacity(openProgress * 0.24), radius: 16, x: 4, y: 0)
-                .gesture(drawerCloseGesture(drawerWidth: drawerWidth))
-                .allowsHitTesting(store.isDrawerOpen || isDraggingDrawer)
-        }
+        )
     }
 
     #if os(iOS)
@@ -395,47 +355,153 @@ struct ClassicRootShellView: View {
     }
     #endif
 
-    // MARK: - Drawer Gestures
+}
 
-    private func effectiveDrawerProgress(drawerWidth: CGFloat) -> CGFloat {
-        let base: CGFloat = store.isDrawerOpen ? drawerWidth : 0
-        let raw = base + drawerDragOffset
-        return min(1, max(0, raw / max(1, drawerWidth)))
+/// Isolates high-frequency drawer drag state from `ClassicRootShellView` so 120Hz left/right
+/// swipes never re-evaluate the stream, pager, reader pane, or root sheet modifiers.
+private struct DrawerOverlayHost<Main: View, Drawer: View>: View {
+    let drawerWidth: CGFloat
+    @Binding var isOpen: Bool
+    let allowEdgeOpen: Bool
+    let parallaxFactor: CGFloat
+    let scrimColor: Color
+    let main: Main
+    let drawer: Drawer
+
+    @State private var dragOffset: CGFloat = 0
+    @State private var isDragging = false
+    @State private var dragLockBaselineX: CGFloat = 0
+    @State private var lockedAxis: Axis? = nil
+
+    private var openProgress: CGFloat {
+        let base: CGFloat = isOpen ? drawerWidth : 0
+        return min(1, max(0, (base + dragOffset) / max(1, drawerWidth)))
     }
 
-    private func leftEdgeOpenGesture(drawerWidth: CGFloat) -> some Gesture {
+    var body: some View {
+        let progress = openProgress
+        ZStack(alignment: .leading) {
+            main
+                .offset(x: parallaxFactor > 0 ? progress * (drawerWidth * parallaxFactor) : 0)
+                .overlay {
+                    if progress > 0.001 {
+                        scrimColor
+                            .opacity(progress)
+                            .ignoresSafeArea()
+                            .onTapGesture {
+                                withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 360, damping: 34)) {
+                                    isOpen = false
+                                }
+                            }
+                    }
+                }
+
+            if !isOpen && allowEdgeOpen {
+                Color.clear
+                    .frame(width: 24)
+                    .contentShape(Rectangle())
+                    .gesture(leftEdgeOpenGesture)
+            }
+
+            HStack(spacing: 0) {
+                drawer
+                // Zero-offscreen-blur trailing shadow strip replacing animated .shadow(radius: 16)
+                LinearGradient(
+                    colors: [Color.black.opacity(0.26 * progress), Color.clear],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(width: 14)
+                .allowsHitTesting(false)
+            }
+            .offset(x: -drawerWidth + progress * drawerWidth)
+            .gesture(drawerCloseGesture)
+            .allowsHitTesting(isOpen || isDragging)
+        }
+    }
+
+    private var leftEdgeOpenGesture: some Gesture {
         DragGesture(minimumDistance: 8, coordinateSpace: .global)
             .onChanged { value in
-                guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                isDraggingDrawer = true
-                drawerDragOffset = max(0, min(drawerWidth, value.translation.width))
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if lockedAxis == nil {
+                    if abs(dx) > abs(dy) * 1.15 {
+                        lockedAxis = .horizontal
+                        dragLockBaselineX = dx
+                    } else if abs(dy) > abs(dx) * 1.15 {
+                        lockedAxis = .vertical
+                    } else {
+                        return
+                    }
+                }
+                guard lockedAxis == .horizontal else { return }
+                isDragging = true
+                dragOffset = max(0, min(drawerWidth, dx - dragLockBaselineX))
             }
             .onEnded { value in
-                let shouldOpen = value.translation.width > drawerWidth * 0.3 || value.predictedEndTranslation.width > drawerWidth * 0.55
-                withAnimation(.spring(response: 0.28, dampingFraction: 0.9)) {
-                    store.isDrawerOpen = shouldOpen
-                    drawerDragOffset = 0
-                    isDraggingDrawer = false
+                let wasHorizontal = lockedAxis == .horizontal
+                let baseline = dragLockBaselineX
+                lockedAxis = nil
+                dragLockBaselineX = 0
+                isDragging = false
+                guard wasHorizontal else {
+                    dragOffset = 0
+                    return
+                }
+                let effective = value.translation.width - baseline
+                let projected = value.predictedEndTranslation.width - baseline
+                let shouldOpen = effective > drawerWidth * 0.28 || projected > drawerWidth * 0.52 || value.velocity.width > 550
+                let remaining = max(40, shouldOpen ? (drawerWidth - max(0, dragOffset)) : max(0, dragOffset))
+                let v0 = min(8.0, abs(value.velocity.width) / remaining)
+                withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 360, damping: 34, initialVelocity: v0)) {
+                    isOpen = shouldOpen
+                    dragOffset = 0
                 }
             }
     }
 
-    private func drawerCloseGesture(drawerWidth: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 10)
+    private var drawerCloseGesture: some Gesture {
+        DragGesture(minimumDistance: 8)
             .onChanged { value in
-                guard store.isDrawerOpen else { return }
-                guard abs(value.translation.width) > abs(value.translation.height) else { return }
-                if value.translation.width < 0 {
-                    isDraggingDrawer = true
-                    drawerDragOffset = max(-drawerWidth, value.translation.width)
+                guard isOpen else { return }
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if lockedAxis == nil {
+                    if abs(dx) > abs(dy) * 1.15 {
+                        lockedAxis = .horizontal
+                        dragLockBaselineX = dx
+                    } else if abs(dy) > abs(dx) * 1.15 {
+                        lockedAxis = .vertical
+                    } else {
+                        return
+                    }
+                }
+                guard lockedAxis == .horizontal else { return }
+                let effective = dx - dragLockBaselineX
+                if effective < 0 {
+                    isDragging = true
+                    dragOffset = max(-drawerWidth, effective)
                 }
             }
             .onEnded { value in
-                let shouldClose = value.translation.width < -drawerWidth * 0.28 || value.predictedEndTranslation.width < -drawerWidth * 0.55
-                withAnimation(.spring(response: 0.26, dampingFraction: 0.92)) {
-                    if shouldClose { store.isDrawerOpen = false }
-                    drawerDragOffset = 0
-                    isDraggingDrawer = false
+                let wasHorizontal = lockedAxis == .horizontal
+                let baseline = dragLockBaselineX
+                lockedAxis = nil
+                dragLockBaselineX = 0
+                isDragging = false
+                guard wasHorizontal else {
+                    dragOffset = 0
+                    return
+                }
+                let effective = value.translation.width - baseline
+                let projected = value.predictedEndTranslation.width - baseline
+                let shouldClose = effective < -drawerWidth * 0.26 || projected < -drawerWidth * 0.52 || value.velocity.width < -550
+                let remaining = max(40, shouldClose ? (drawerWidth + min(0, dragOffset)) : abs(dragOffset))
+                let v0 = min(8.0, abs(value.velocity.width) / remaining)
+                withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 360, damping: 34, initialVelocity: v0)) {
+                    if shouldClose { isOpen = false }
+                    dragOffset = 0
                 }
             }
     }

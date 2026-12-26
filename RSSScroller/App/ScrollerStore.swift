@@ -662,6 +662,9 @@ final class ScrollerStore {
 
     func collapsedEntries(from list: [RSSEntry]) -> [RSSEntry] {
         var filtered = list
+        if preferences.hideSponsoredPosts {
+            filtered = filtered.filter { !$0.isSponsoredAd }
+        }
         if preferences.hideYouTubeShorts {
             filtered = filtered.filter { entry in
                 if entry.isYouTubeVideo, URL(string: entry.url)?.path.lowercased().hasPrefix("/shorts/") == true { return false }
@@ -678,6 +681,22 @@ final class ScrollerStore {
             }
         }
         return filtered.filter { !hiddenIDs.contains($0.id) }
+    }
+
+    /// Fast O(n) count for the drawer badge without sorting the entire unread corpus.
+    var triageMustReadCount: Int {
+        var count = 0
+        for entry in allCachedEntriesByID.values where entry.isUnread {
+            if preferences.hideSponsoredPosts && entry.isSponsoredAd { continue }
+            if preferences.hideYouTubeShorts {
+                if entry.isYouTubeVideo, URL(string: entry.url)?.path.lowercased().hasPrefix("/shorts/") == true { continue }
+                if let vid = entry.youtubeVideoID, youtubeSummaries[vid]?.isShort == true { continue }
+            }
+            if triageScores[entry.id]?.bucket == .mustRead {
+                count += 1
+            }
+        }
+        return count
     }
 
     func toggleClusterExpanded(_ clusterId: String) {
