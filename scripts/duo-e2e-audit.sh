@@ -69,7 +69,7 @@ DATA_DIR="$(xcrun simctl get_app_container "$UDID" "$BUNDLE_ID" data)"
 cp "$SNAPSHOT_PATH" "${DATA_DIR}/tmp/duo-live-snapshot.json"
 SIM_SNAPSHOT="${DATA_DIR}/tmp/duo-live-snapshot.json"
 
-screens=(stream drawer triage article hn ask-hn x-post settings)
+screens=(stream condensed drawer triage article hn ask-hn x-post settings)
 echo "==> Capturing real iOS 27.1 iPhone Duo screenshots..."
 for i in "${!screens[@]}"; do
   s="${screens[$i]}"

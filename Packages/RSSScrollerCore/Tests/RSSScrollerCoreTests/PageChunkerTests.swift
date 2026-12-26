@@ -202,4 +202,204 @@ extension PageChunkerTests {
         }
         XCTAssertEqual(pages.map { $0.map(\.id) }, [[1, 2], [3]])
     }
+
+    func testPackSmallSourcesIntoSingleCondensedPageOnDuo() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        func sec(_ feedId: Int, _ title: String, _ count: Int) -> PageChunker.StreamSection {
+            let items = (0..<count).map { i in
+                RSSEntry(
+                    id: feedId * 100 + i,
+                    feedId: feedId,
+                    title: "\(title) Story \(i)",
+                    url: "https://example.com/\(feedId)/\(i)",
+                    content: "<p>Summary \(i)</p>",
+                    publishedAt: now.addingTimeInterval(Double(-i * 60)),
+                    feed: EntryFeedRef(id: feedId, title: title)
+                )
+            }
+            return PageChunker.StreamSection(
+                id: "source-\(feedId)",
+                kind: .newsSource(feedId: feedId, title: title),
+                title: title,
+                destination: .feed(id: feedId, title: title),
+                entries: items,
+                isTopic: false,
+                leadFeedId: feedId
+            )
+        }
+
+        let sections = [
+            sec(1, "Simon Willison", 2),
+            sec(2, "The Verge", 2),
+            sec(3, "Linus Tech Tips", 1)
+        ]
+
+        let packed = PageChunker.packSectionsIntoPages(
+            sections: sections,
+            viewportHeight: 620,
+            viewportWidth: 352,
+            viewMode: .magazine,
+            density: .compact,
+            capPerSectionToOnePage: true,
+            isCover: true
+        )
+
+        // All 3 small sources fit onto 1 condensed page (or at most 2 if tight), never 3 separate pages.
+        XCTAssertLessThanOrEqual(packed.count, 2)
+        XCTAssertTrue(packed.first?.isCondensed ?? false)
+        let allIDs = packed.flatMap(\.entries).map(\.id)
+        XCTAssertEqual(allIDs.count, 5)
+        XCTAssertEqual(Set(allIDs).count, 5)
+    }
+
+    func testPackFirstFitIsolatesBusyCappedSourceAndCombinesSmallNeighbors() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        func sec(_ feedId: Int, _ title: String, _ count: Int) -> PageChunker.StreamSection {
+            let items = (0..<count).map { i in
+                RSSEntry(
+                    id: feedId * 100 + i,
+                    feedId: feedId,
+                    title: "\(title) Story \(i)",
+                    url: "https://example.com/\(feedId)/\(i)",
+                    content: "<p>Summary \(i)</p>",
+                    publishedAt: now.addingTimeInterval(Double(-i * 60)),
+                    feed: EntryFeedRef(id: feedId, title: title)
+                )
+            }
+            return PageChunker.StreamSection(
+                id: "source-\(feedId)",
+                kind: .newsSource(feedId: feedId, title: title),
+                title: title,
+                destination: .feed(id: feedId, title: title),
+                entries: items,
+                isTopic: false,
+                leadFeedId: feedId
+            )
+        }
+
+        let sections = [
+            sec(1, "Simon Willison", 1),
+            sec(2, "Hacker News", 12), // busy capped source in Today view
+            sec(3, "Linus Tech Tips", 1)
+        ]
+
+        let packed = PageChunker.packSectionsIntoPages(
+            sections: sections,
+            viewportHeight: 620,
+            viewportWidth: 352,
+            viewMode: .magazine,
+            density: .compact,
+            capPerSectionToOnePage: true,
+            isCover: true
+        )
+
+        XCTAssertEqual(packed.count, 2)
+        XCTAssertTrue(packed[0].isCondensed)
+        XCTAssertEqual(packed[0].slices.map(\.section.title), ["Simon Willison", "Linus Tech Tips"])
+        XCTAssertFalse(packed[1].isCondensed)
+        XCTAssertEqual(packed[1].slices[0].section.title, "Hacker News")
+        XCTAssertTrue(packed[1].slices[0].isCappedPreview)
+    }
+
+    func testMultiPageSectionStaysDedicatedInAllView() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        func sec(_ feedId: Int, _ title: String, _ count: Int) -> PageChunker.StreamSection {
+            let items = (0..<count).map { i in
+                RSSEntry(
+                    id: feedId * 100 + i,
+                    feedId: feedId,
+                    title: "\(title) Story \(i)",
+                    url: "https://example.com/\(feedId)/\(i)",
+                    content: "<p>Summary \(i)</p>",
+                    publishedAt: now.addingTimeInterval(Double(-i * 60)),
+                    feed: EntryFeedRef(id: feedId, title: title)
+                )
+            }
+            return PageChunker.StreamSection(
+                id: "source-\(feedId)",
+                kind: .newsSource(feedId: feedId, title: title),
+                title: title,
+                destination: .feed(id: feedId, title: title),
+                entries: items,
+                isTopic: false,
+                leadFeedId: feedId
+            )
+        }
+
+        let sections = [
+            sec(1, "Alpha", 1),
+            sec(2, "Busy", 10),
+            sec(3, "Beta", 1)
+        ]
+
+        let packed = PageChunker.packSectionsIntoPages(
+            sections: sections,
+            viewportHeight: 620,
+            viewportWidth: 352,
+            viewMode: .titleOnly,
+            density: .compact,
+            capPerSectionToOnePage: false,
+            isCover: true
+        )
+
+        let busyPages = packed.filter { $0.slices.contains(where: { $0.section.title == "Busy" }) }
+        XCTAssertGreaterThan(busyPages.count, 1)
+        for p in busyPages {
+            XCTAssertFalse(p.isCondensed)
+            XCTAssertGreaterThan(p.slices[0].pageCount, 1)
+        }
+
+        let smallPages = packed.filter { $0.slices.contains(where: { $0.section.title == "Alpha" }) }
+        XCTAssertEqual(smallPages.count, 1)
+        XCTAssertEqual(smallPages[0].slices.map(\.section.title), ["Alpha", "Beta"])
+    }
+
+    func testPackRespectsMaxSectionsPerPageAndTitleCardsBudgets() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let sixSingles = (1...6).map { fid in
+            PageChunker.StreamSection(
+                id: "source-\(fid)",
+                kind: .newsSource(feedId: fid, title: "Feed \(fid)"),
+                title: "Feed \(fid)",
+                destination: .feed(id: fid, title: "Feed \(fid)"),
+                entries: [RSSEntry(
+                    id: fid,
+                    feedId: fid,
+                    title: "Single \(fid)",
+                    url: "https://example.com/\(fid)",
+                    content: "<p>Text</p>",
+                    publishedAt: now,
+                    feed: EntryFeedRef(id: fid, title: "Feed \(fid)")
+                )],
+                isTopic: false,
+                leadFeedId: fid
+            )
+        }
+
+        let titlePacked = PageChunker.packSectionsIntoPages(
+            sections: sixSingles,
+            viewportHeight: 700,
+            viewportWidth: 393,
+            viewMode: .titleOnly,
+            density: .compact,
+            capPerSectionToOnePage: true,
+            maxSectionsPerPage: 4
+        )
+        XCTAssertEqual(titlePacked.count, 2)
+        XCTAssertEqual(titlePacked[0].slices.count, 4)
+        XCTAssertEqual(titlePacked[1].slices.count, 2)
+
+        let cardPacked = PageChunker.packSectionsIntoPages(
+            sections: Array(sixSingles.prefix(4)),
+            viewportHeight: 700,
+            viewportWidth: 393,
+            viewMode: .cards,
+            density: .compact,
+            capPerSectionToOnePage: true,
+            hasImage: { _ in false },
+            maxSectionsPerPage: 4
+        )
+        XCTAssertLessThan(cardPacked.count, 4)
+        XCTAssertEqual(cardPacked.flatMap(\.entries).count, 4)
+    }
 }

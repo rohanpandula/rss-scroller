@@ -102,6 +102,8 @@ enum LiveAuditLoader {
         let ordered = store.entries
         if screen == "drawer" {
             store.isDrawerOpen = true
+        } else if screen == "condensed" {
+            store.debugInitialPage = 1
         } else if !screen.isEmpty && screen != "stream" {
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(350))

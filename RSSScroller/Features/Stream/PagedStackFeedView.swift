@@ -18,11 +18,11 @@ struct PagedStackFeedView: View {
 
     fileprivate struct PagedUnit {
         let entries: [RSSEntry]
-        let section: PageChunker.StreamSection?
-        let sectionPageIndex: Int
-        let sectionPageCount: Int
-        let isCappedPreview: Bool
+        let slices: [PageChunker.SectionSlice]
         let magazineCover: PageChunker.MagazineCoverSplit?
+
+        var primarySlice: PageChunker.SectionSlice? { slices.first }
+        var isCondensed: Bool { slices.count > 1 }
     }
 
     var body: some View {
@@ -55,10 +55,7 @@ struct PagedStackFeedView: View {
                     if hasMagazineCover {
                         built.append(PagedUnit(
                             entries: magazineCover.allCoverEntries,
-                            section: nil,
-                            sectionPageIndex: 0,
-                            sectionPageCount: 1,
-                            isCappedPreview: false,
+                            slices: [],
                             magazineCover: magazineCover
                         ))
                     }
@@ -70,37 +67,22 @@ struct PagedStackFeedView: View {
                         triageScores: store.triageScores,
                         sortOrder: store.preferences.sortOrder
                     )
-                    for section in sections {
-                        let chunks = viewMode == .cards && geo.size.width < 680
-                            ? PageChunker.singleColumnCardPages(
-                                entries: section.entries,
-                                height: Double(geo.size.height) - chromeReserve,
-                                density: density,
-                                isCover: metrics.formFactor == .duoCover,
-                                hasImage: { store.heroImageURL(for: $0) != nil }
-                            )
-                            : PageChunker.paginate(entries: section.entries, pageSize: perPage)
-                        if isTodayView, let firstChunk = chunks.first {
-                            built.append(PagedUnit(
-                                entries: firstChunk,
-                                section: section,
-                                sectionPageIndex: 0,
-                                sectionPageCount: 1,
-                                isCappedPreview: section.entries.count > firstChunk.count,
-                                magazineCover: nil
-                            ))
-                        } else {
-                            for (idx, chunk) in chunks.enumerated() {
-                                built.append(PagedUnit(
-                                    entries: chunk,
-                                    section: section,
-                                    sectionPageIndex: idx,
-                                    sectionPageCount: chunks.count,
-                                    isCappedPreview: false,
-                                    magazineCover: nil
-                                ))
-                            }
-                        }
+                    let packedPages = PageChunker.packSectionsIntoPages(
+                        sections: sections,
+                        viewportHeight: Double(geo.size.height),
+                        viewportWidth: Double(geo.size.width),
+                        viewMode: viewMode,
+                        density: density,
+                        capPerSectionToOnePage: isTodayView,
+                        isCover: metrics.formFactor == .duoCover,
+                        hasImage: { store.heroImageURL(for: $0) != nil }
+                    )
+                    for packed in packedPages {
+                        built.append(PagedUnit(
+                            entries: packed.entries,
+                            slices: packed.slices,
+                            magazineCover: nil
+                        ))
                     }
                     return built
                 } else {
@@ -115,10 +97,7 @@ struct PagedStackFeedView: View {
                     return rawPages.enumerated().map { idx, pageEntries in
                         PagedUnit(
                             entries: pageEntries,
-                            section: nil,
-                            sectionPageIndex: 0,
-                            sectionPageCount: 1,
-                            isCappedPreview: false,
+                            slices: [],
                             magazineCover: (hasMagazineCover && idx == 0) ? magazineCover : nil
                         )
                     }
@@ -318,62 +297,38 @@ private struct PagedStackViewport: View {
                     onTap: onOpenArticle,
                     onDigDeeper: { store.deepDiveEntry = $0 }
                 )
-            } else {
-                if let section = unit.section {
+            } else if !unit.slices.isEmpty {
+                ForEach(Array(unit.slices.enumerated()), id: \.element.id) { sliceIdx, slice in
                     sectionHeaderBar(
-                        section: section,
-                        shownCount: items.count,
-                        pageIndex: unit.sectionPageIndex,
-                        pageCount: unit.sectionPageCount,
-                        isCappedPreview: unit.isCappedPreview
+                        section: slice.section,
+                        shownCount: slice.entries.count,
+                        pageIndex: slice.pageIndex,
+                        pageCount: slice.pageCount,
+                        isCappedPreview: slice.isCappedPreview,
+                        isCondensed: unit.isCondensed,
+                        showTopDivider: sliceIdx > 0
                     )
-                } else if !hero.isEmpty {
+                    sliceEntriesView(
+                        items: slice.entries,
+                        pageItems: items,
+                        hideSource: !slice.section.isTopic,
+                        isWide: isWide,
+                        width: width,
+                        isCondensed: unit.isCondensed
+                    )
+                }
+            } else {
+                if !hero.isEmpty {
                     TodayHeroCarousel(entries: hero, onTap: onOpenArticle)
                 }
-
-                let hideSource = (unit.section != nil && !(unit.section?.isTopic ?? false))
-                    || store.currentDestination.feedId != nil
-
-                if viewMode == .cards {
-                    let columns = isWide ? (width >= 980 ? 3 : 2) : 1
-                    let colSpacing: CGFloat = (metrics.formFactor == .duoUnfolded && columns == 2)
-                        ? CGFloat(metrics.hingeGutterWidth)
-                        : 12
-                    let gridColumns = Array(repeating: GridItem(.flexible(), spacing: colSpacing), count: columns)
-                    LazyVGrid(columns: gridColumns, spacing: 12) {
-                        ForEach(items) { entry in
-                            wrappedRow(entry: entry, pageItems: items, hideSourceName: hideSource)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 10)
-                } else if viewMode == .magazine && isWide {
-                    let magSpacing: CGFloat = (metrics.formFactor == .duoUnfolded) ? CGFloat(metrics.hingeGutterWidth) : 0
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: magSpacing), GridItem(.flexible(), spacing: magSpacing)], spacing: 0) {
-                        ForEach(items) { entry in
-                            wrappedRow(entry: entry, pageItems: items, hideSourceName: hideSource)
-                        }
-                    }
-                } else if viewMode == .fullArticles, let entry = items.first {
-                    ScrollView {
-                        ArticleRowView(
-                            entry: entry,
-                            viewMode: .fullArticles,
-                            density: density,
-                            onOpenWebsite: {
-                                if let url = URL(string: entry.url) {
-                                    store.directBrowserURL = url
-                                }
-                            }
-                        )
-                    }
-                } else {
-                    VStack(spacing: 0) {
-                        ForEach(items) { entry in
-                            wrappedRow(entry: entry, pageItems: items, hideSourceName: hideSource)
-                        }
-                    }
-                }
+                sliceEntriesView(
+                    items: items,
+                    pageItems: items,
+                    hideSource: store.currentDestination.feedId != nil,
+                    isWide: isWide,
+                    width: width,
+                    isCondensed: false
+                )
             }
 
             Spacer(minLength: 0)
@@ -415,6 +370,58 @@ private struct PagedStackViewport: View {
         .frame(width: width, height: height, alignment: .top)
         .background(palette.background)
         .clipped()
+    }
+
+    @ViewBuilder
+    private func sliceEntriesView(
+        items: [RSSEntry],
+        pageItems: [RSSEntry],
+        hideSource: Bool,
+        isWide: Bool,
+        width: CGFloat,
+        isCondensed: Bool
+    ) -> some View {
+        if viewMode == .cards {
+            let columns = isWide ? (width >= 980 ? 3 : 2) : 1
+            let colSpacing: CGFloat = (metrics.formFactor == .duoUnfolded && columns == 2)
+                ? CGFloat(metrics.hingeGutterWidth)
+                : 12
+            let gridColumns = Array(repeating: GridItem(.flexible(), spacing: colSpacing), count: columns)
+            LazyVGrid(columns: gridColumns, spacing: 12) {
+                ForEach(items) { entry in
+                    wrappedRow(entry: entry, pageItems: pageItems, hideSourceName: hideSource)
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 10)
+            .padding(.bottom, isCondensed ? 8 : 0)
+        } else if viewMode == .magazine && isWide {
+            let magSpacing: CGFloat = (metrics.formFactor == .duoUnfolded) ? CGFloat(metrics.hingeGutterWidth) : 0
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: magSpacing), GridItem(.flexible(), spacing: magSpacing)], spacing: 0) {
+                ForEach(items) { entry in
+                    wrappedRow(entry: entry, pageItems: pageItems, hideSourceName: hideSource)
+                }
+            }
+        } else if viewMode == .fullArticles, let entry = items.first {
+            ScrollView {
+                ArticleRowView(
+                    entry: entry,
+                    viewMode: .fullArticles,
+                    density: density,
+                    onOpenWebsite: {
+                        if let url = URL(string: entry.url) {
+                            store.directBrowserURL = url
+                        }
+                    }
+                )
+            }
+        } else {
+            VStack(spacing: 0) {
+                ForEach(items) { entry in
+                    wrappedRow(entry: entry, pageItems: pageItems, hideSourceName: hideSource)
+                }
+            }
+        }
     }
 
     private func wrappedRow(entry: RSSEntry, pageItems: [RSSEntry], hideSourceName: Bool = false) -> some View {
@@ -594,7 +601,9 @@ private struct PagedStackViewport: View {
         shownCount: Int,
         pageIndex: Int,
         pageCount: Int,
-        isCappedPreview: Bool
+        isCappedPreview: Bool,
+        isCondensed: Bool = false,
+        showTopDivider: Bool = false
     ) -> some View {
         HStack(spacing: 7) {
             if section.isTopic {
@@ -649,8 +658,13 @@ private struct PagedStackViewport: View {
             .buttonStyle(.plain)
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.vertical, isCondensed ? 6 : 8)
         .background(palette.drawerBackground.opacity(0.65))
+        .overlay(alignment: .top) {
+            if showTopDivider {
+                Rectangle().fill(palette.hairline).frame(height: 0.5)
+            }
+        }
         .overlay(alignment: .bottom) {
             Rectangle().fill(palette.hairline).frame(height: 0.75)
         }
@@ -666,7 +680,16 @@ private struct PagedStackViewport: View {
 
         let currentLabel: String = {
             if hasMagazineCover && current == 0 { return "Cover" }
-            if let sec = units[current].section { return sec.title }
+            let u = units[current]
+            if u.slices.count > 1 {
+                let first = u.slices[0].section.title
+                if u.slices.count == 2 {
+                    let combined = "\(first) + \(u.slices[1].section.title)"
+                    return combined.count <= 22 ? combined : "\(first) + 1"
+                }
+                return "\(first) + \(u.slices.count - 1) more"
+            }
+            if let slice = u.primarySlice { return slice.section.title }
             return "Page \(current + 1)"
         }()
 
@@ -687,9 +710,14 @@ private struct PagedStackViewport: View {
                     ForEach(Array(units.enumerated()), id: \.offset) { idx, u in
                         let title: String = {
                             if hasMagazineCover && idx == 0 { return "Top Stories Cover" }
-                            if let sec = u.section {
+                            if u.slices.count > 1 {
+                                let names = u.slices.map(\.section.title).joined(separator: " · ")
+                                return "\(names) (\(u.entries.count))"
+                            }
+                            if let slice = u.primarySlice {
+                                let sec = slice.section
                                 let tag = sec.isTopic ? " (Topic)" : ""
-                                let pg = u.sectionPageCount > 1 ? " · \(u.sectionPageIndex + 1)/\(u.sectionPageCount)" : ""
+                                let pg = slice.pageCount > 1 ? " · \(slice.pageIndex + 1)/\(slice.pageCount)" : ""
                                 return "\(sec.title)\(tag)\(pg)"
                             }
                             return "Page \(idx + 1)"

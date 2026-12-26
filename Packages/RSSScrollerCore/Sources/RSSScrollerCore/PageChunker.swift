@@ -332,4 +332,168 @@ public enum PageChunker {
             }
         }
     }
+
+    // MARK: - Condensing Small News Sources Onto Shared Pages
+
+    public struct SectionSlice: Identifiable, Equatable, Sendable {
+        public let id: String
+        public let section: StreamSection
+        public let entries: [RSSEntry]
+        public let pageIndex: Int
+        public let pageCount: Int
+        public let isCappedPreview: Bool
+
+        public init(
+            id: String,
+            section: StreamSection,
+            entries: [RSSEntry],
+            pageIndex: Int,
+            pageCount: Int,
+            isCappedPreview: Bool
+        ) {
+            self.id = id
+            self.section = section
+            self.entries = entries
+            self.pageIndex = pageIndex
+            self.pageCount = pageCount
+            self.isCappedPreview = isCappedPreview
+        }
+    }
+
+    public struct PackedSectionPage: Equatable, Sendable {
+        public let slices: [SectionSlice]
+
+        public init(slices: [SectionSlice]) {
+            self.slices = slices
+        }
+
+        public var entries: [RSSEntry] { slices.flatMap(\.entries) }
+        public var isCondensed: Bool { slices.count > 1 }
+    }
+
+    /// Packs small single-page news sources (e.g. 1-3 articles) onto shared pages using First-Fit
+    /// so low-volume feeds don't each strand on a mostly empty screen, while busy multi-page or
+    /// capped sources retain their own dedicated pages.
+    public static func packSectionsIntoPages(
+        sections: [StreamSection],
+        viewportHeight: Double,
+        viewportWidth: Double,
+        viewMode: FeedViewMode,
+        density: ViewDensity,
+        capPerSectionToOnePage: Bool,
+        isCover: Bool = false,
+        hasImage: (RSSEntry) -> Bool = { $0.heroImageURL != nil },
+        maxSectionsPerPage: Int = 4
+    ) -> [PackedSectionPage] {
+        guard !sections.isEmpty else { return [] }
+        let bottomChrome = 58.0
+        let headerHeight = 34.0
+        let budgetHeight = max(220.0, viewportHeight - bottomChrome)
+        let compact = density == .compact
+        let isWide = viewportWidth >= 680.0
+        let isNarrowDuo = viewportWidth < 385.0
+
+        let perPage = itemsPerPage(
+            viewportHeight: viewportHeight,
+            viewportWidth: viewportWidth,
+            viewMode: viewMode,
+            density: density,
+            chromeHeight: bottomChrome + headerHeight
+        )
+
+        func estimatedSliceHeight(_ entries: [RSSEntry]) -> Double {
+            switch viewMode {
+            case .titleOnly:
+                let rowH = isNarrowDuo ? (compact ? 72.0 : 88.0) : (compact ? 76.0 : 92.0)
+                return headerHeight + Double(entries.count) * rowH
+
+            case .magazine:
+                if isWide {
+                    let rows = ceil(Double(entries.count) / 2.0)
+                    let rowH = compact ? 108.0 : 134.0
+                    return headerHeight + rows * rowH
+                } else {
+                    let rowH = isNarrowDuo ? (compact ? 96.0 : 118.0) : (compact ? 108.0 : 134.0)
+                    return headerHeight + Double(entries.count) * rowH
+                }
+
+            case .cards:
+                if isWide {
+                    let cols = viewportWidth >= 980.0 ? 3.0 : 2.0
+                    let rows = ceil(Double(entries.count) / cols)
+                    let cardH = compact ? 290.0 : 330.0
+                    return headerHeight + rows * cardH + 18.0
+                } else {
+                    let imageH = isCover ? (compact ? 116.0 : 148.0) : (compact ? 148.0 : 184.0)
+                    var sum = headerHeight + 14.0
+                    for entry in entries {
+                        let textH = (compact ? 94.0 : 100.0) + (entry.snippet.isEmpty ? 0.0 : 40.0)
+                        sum += textH + (hasImage(entry) ? imageH : 4.0) + 12.0
+                    }
+                    return sum
+                }
+
+            case .fullArticles:
+                return budgetHeight
+            }
+        }
+
+        var slices: [SectionSlice] = []
+        for section in sections {
+            guard !section.entries.isEmpty else { continue }
+            let chunks: [[RSSEntry]] = (viewMode == .cards && !isWide)
+                ? singleColumnCardPages(
+                    entries: section.entries,
+                    height: max(180.0, budgetHeight - headerHeight),
+                    density: density,
+                    isCover: isCover,
+                    hasImage: hasImage
+                )
+                : paginate(entries: section.entries, pageSize: perPage)
+
+            if capPerSectionToOnePage, let firstChunk = chunks.first {
+                slices.append(SectionSlice(
+                    id: "\(section.id)-p0",
+                    section: section,
+                    entries: firstChunk,
+                    pageIndex: 0,
+                    pageCount: 1,
+                    isCappedPreview: section.entries.count > firstChunk.count
+                ))
+            } else {
+                for (idx, chunk) in chunks.enumerated() {
+                    slices.append(SectionSlice(
+                        id: "\(section.id)-p\(idx)",
+                        section: section,
+                        entries: chunk,
+                        pageIndex: idx,
+                        pageCount: chunks.count,
+                        isCappedPreview: false
+                    ))
+                }
+            }
+        }
+
+        var buckets: [(slices: [SectionSlice], usedHeight: Double, canPackMore: Bool)] = []
+        let safeMaxSections = max(1, maxSectionsPerPage)
+
+        for slice in slices {
+            if slice.pageCount > 1 || slice.isCappedPreview {
+                buckets.append((slices: [slice], usedHeight: budgetHeight, canPackMore: false))
+                continue
+            }
+
+            let h = estimatedSliceHeight(slice.entries)
+            if let fitIndex = buckets.firstIndex(where: {
+                $0.canPackMore && $0.slices.count < safeMaxSections && $0.usedHeight + h <= budgetHeight
+            }) {
+                buckets[fitIndex].slices.append(slice)
+                buckets[fitIndex].usedHeight += h
+            } else {
+                buckets.append((slices: [slice], usedHeight: h, canPackMore: h < budgetHeight * 0.78))
+            }
+        }
+
+        return buckets.map { PackedSectionPage(slices: $0.slices) }
+    }
 }
