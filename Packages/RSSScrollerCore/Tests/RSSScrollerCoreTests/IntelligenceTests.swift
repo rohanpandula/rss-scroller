@@ -342,3 +342,109 @@ final class IntelligenceTests: XCTestCase {
         XCTAssertEqual(creds.aiToken, "ai_secret")
     }
 }
+
+extension IntelligenceTests {
+    func testAppLinkFormEncodingAndDuplicateParameters() throws {
+        let query = try XCTUnwrap(URLComponents(string: "rssscroller://ask?q=Why+now%3F+%2B+how"))
+        XCTAssertEqual(AppLinkQuery.parameters(in: query)?["q"], "Why now? + how")
+        XCTAssertNil(PairingLinkParser.parse("rssscroller://pair?server=https://example.org&code=abcdefgh&code=ijklmnop"))
+    }
+
+    func testSplitPairCannotRejoinViaThirdStory() {
+        let entries = [3, 1, 2].map {
+            RSSEntry(id: $0, feedId: $0, title: "Satellite launch coverage", url: "", content: "", publishedAt: Date())
+        }
+        let groups = LocalIntelligenceEngine.cluster(entries: entries, cannotLink: ["1:2"])
+        XCTAssertEqual(groups.count, 1)
+        XCTAssertEqual(groups.first?.memberIds.count, 2)
+        XCTAssertFalse(groups.contains { Set([1, 2]).isSubset(of: $0.memberIds) })
+    }
+
+    func testVideoHostBoundariesAndMinutes() {
+        XCTAssertNil(YouTubeURLParser.extractVideoID(from: "https://example.org/?url=youtu.be/abc12345678"))
+        XCTAssertFalse(YouTubeURLParser.looksLikeYouTubeInput("https://notyoutube.com/feed"))
+        XCTAssertNil(YouTubeURLParser.extractVideoID(from: "https://youtube.com/watch?v=abc123456789"))
+        XCTAssertEqual(YouTubeURLParser.extractVideoID(from: "https://M.YouTube.com/live/abc12345678"), "abc12345678")
+        XCTAssertNil(YouTubeTimestampParser.parseFirstTimestampSeconds(in: "0:65:12"))
+        XCTAssertEqual(YouTubeTimestampParser.parseFirstTimestampSeconds(in: "65:12"), 3912)
+    }
+
+    func testSkippedRefreshIsNotSuccess() async {
+        for response in [#"{"skipped":"no_token"}"#, #"{"fetched":0,"count":4}"#] {
+            let client = IntelligenceClient(baseURL: URL(string: "https://example.org")!, token: "",
+                                            transport: StubHTTPTransport { _ in (Data(response.utf8), 200) })
+            do {
+                try await client.refreshXFeed()
+                XCTFail("Unexpected success")
+            } catch {}
+        }
+    }
+
+    func testCloudSearchRestoredIdentityAndUnsave() async throws {
+        let transport = StubHTTPTransport { request in
+            if request.httpMethod == "POST" {
+                let body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+                XCTAssertTrue(body.contains("markAsUnsaved") || body.contains("r=user%2F-%2Fstate%2Fcom.google%2Fstarred"))
+                return (Data(), 200)
+            }
+            if request.url?.path == "/v3/streams/contents" {
+                XCTAssertTrue(request.url!.absoluteString.contains("user/reader/"))
+            }
+            return (Data(#"{"items":[{"id":"a","title":"Keep","categories":["state/starred"],"tags":[{"id":"global.saved"}]},{"id":"b","title":"Drop"}]}"#.utf8), 200)
+        }
+        let clients: [any FeedBackend] = [
+            FeedlyCloudClient(bearerToken: "", userID: "reader", transport: transport),
+            InoreaderClient(bearerToken: "", transport: transport)
+        ]
+        for client in clients {
+            let result = try await client.entries(destination: .all, status: nil, starredOnly: false, sort: .latest,
+                                                  limit: 10, offset: 0, search: "keep", publishedAfter: nil, publishedBefore: nil)
+            XCTAssertEqual(result.entries.map(\.title), ["Keep"])
+            let entry = try XCTUnwrap(result.entries.first)
+            XCTAssertEqual(entry.providerEntryID, "a")
+            try await client.toggleBookmark(entryId: entry.id)
+            let links = try await client.discover(url: "https://example.org/rss")
+            XCTAssertEqual(links.first?.url, "https://example.org/rss")
+            do {
+                try await client.updateEntriesStatus(ids: [-1], status: .read)
+                XCTFail("Missing IDs should not be acknowledged")
+            } catch {}
+        }
+    }
+}
+
+extension IntelligenceTests {
+    func testMissingCategoryAndTodayNeverSendGlobalMarks() async {
+        let transport = StubHTTPTransport { _ in
+            XCTFail("Unexpected unscoped request")
+            return (Data(), 200)
+        }
+        let providers: [any FeedBackend] = [
+            FeedlyCloudClient(bearerToken: "", transport: transport),
+            InoreaderClient(bearerToken: "", transport: transport),
+            MinifluxClient(baseURL: URL(string: "https://example.org")!, auth: .apiKey(""), transport: transport)
+        ]
+        for backend in providers {
+            do {
+                try await backend.markAllAsRead(destination: .today, userId: 1, olderThan: nil)
+                XCTFail("Today needs explicit IDs")
+            } catch {}
+        }
+        for backend in providers.prefix(2) {
+            do {
+                try await backend.markAllAsRead(destination: .category(id: 99, title: "Missing"), userId: 1, olderThan: nil)
+                XCTFail("Unknown category")
+            } catch {}
+        }
+    }
+
+    func testSubscriptionFormEscapesEmbeddedQuery() async throws {
+        let transport = StubHTTPTransport { request in
+            let body = String(decoding: request.httpBody ?? Data(), as: UTF8.self)
+            XCTAssertTrue(body.contains("one%26b%3Dtwo%2Bthree"))
+            return (Data(), 200)
+        }
+        let client = InoreaderClient(bearerToken: "", transport: transport)
+        _ = try await client.createFeed(feedURL: "https://example.org/rss?a=one&b=two+three", categoryId: 0, crawler: false)
+    }
+}

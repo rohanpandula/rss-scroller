@@ -401,31 +401,33 @@ public struct YouTubeResolvedChannel: Codable, Hashable, Sendable {
 }
 
 public enum YouTubeURLParser {
+    private static func components(_ input: String) -> URLComponents? {
+        let raw = input.contains("://") ? input : "https://" + input
+        guard let parts = URLComponents(string: raw), let host = parts.host?.lowercased(),
+              host == "youtube.com" || host.hasSuffix(".youtube.com") ||
+              host == "youtu.be" || host == "www.youtu.be" else { return nil }
+        return parts
+    }
+
     public static func extractVideoID(from urlString: String) -> String? {
-        let lower = urlString.lowercased()
-        guard lower.contains("youtube.com") || lower.contains("youtu.be") else { return nil }
-        let patterns = [
-            #"(?:v=)([A-Za-z0-9_-]{11})"#,
-            #"youtu\.be/([A-Za-z0-9_-]{11})"#,
-            #"/embed/([A-Za-z0-9_-]{11})"#,
-            #"/shorts/([A-Za-z0-9_-]{11})"#,
-            #"/live/([A-Za-z0-9_-]{11})"#
-        ]
-        for pattern in patterns {
-            if let regex = try? NSRegularExpression(pattern: pattern),
-               let match = regex.firstMatch(in: urlString, range: NSRange(urlString.startIndex..., in: urlString)),
-               let range = Range(match.range(at: 1), in: urlString) {
-                return String(urlString[range])
-            }
+        guard let parts = components(urlString) else { return nil }
+        let path = parts.path.split(separator: "/").map(String.init)
+        let id: String?
+        if parts.host?.lowercased().hasSuffix("youtu.be") == true {
+            id = path.first
+        } else if path.count == 2 && ["embed", "shorts", "live"].contains(path[0]) {
+            id = path[1]
+        } else {
+            id = parts.queryItems?.first(where: { $0.name == "v" })?.value
         }
-        return nil
+        guard let id, id.range(of: "^[A-Za-z0-9_-]{11}$", options: .regularExpression) != nil else { return nil }
+        return id
     }
 
     public static func looksLikeYouTubeInput(_ raw: String) -> Bool {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.hasPrefix("@") { return true }
-        let lower = trimmed.lowercased()
-        if lower.contains("youtube.com") || lower.contains("youtu.be") { return true }
+        if components(trimmed) != nil { return true }
         if trimmed.hasPrefix("UC") && trimmed.count == 24 { return true }
         return false
     }
@@ -472,8 +474,8 @@ public struct WatchQuery: Codable, Identifiable, Hashable, Sendable {
     public let thresholdOffset: Double
     public let createdAt: String
     public let lastCheckedAt: String?
-    public let hitCount: Int
-    public let unreadCount: Int
+    public var hitCount: Int
+    public var unreadCount: Int
 
     public init(
         id: Int,
@@ -749,6 +751,20 @@ public struct ParsedPairingLink: Equatable, Sendable {
     }
 }
 
+public enum AppLinkQuery {
+    // The sidecar uses form encoding. Decode literal plus signs only after handling spaces.
+    public static func parameters(in components: URLComponents) -> [String: String]? {
+        var form = components
+        form.percentEncodedQuery = components.percentEncodedQuery?.replacingOccurrences(of: "+", with: "%20")
+        var params: [String: String] = [:]
+        for item in form.queryItems ?? [] {
+            guard let value = item.value else { continue }
+            guard params.updateValue(value, forKey: item.name) == nil else { return nil }
+        }
+        return params
+    }
+}
+
 public enum PairingLinkParser {
     private static let codeRegex = try? NSRegularExpression(pattern: #"^[A-Za-z0-9_-]{8,128}$"#)
     private static let bareCodeRegex = try? NSRegularExpression(pattern: #"^[A-Za-z0-9_-]{16,128}$"#)
@@ -790,13 +806,7 @@ public enum PairingLinkParser {
         guard !trimmed.isEmpty else { return nil }
 
         if let comps = URLComponents(string: trimmed), let scheme = comps.scheme?.lowercased() {
-            let queryItems = comps.queryItems ?? []
-            let params = Dictionary(
-                uniqueKeysWithValues: queryItems.compactMap { item -> (String, String)? in
-                    guard let value = item.value else { return nil }
-                    return (item.name, value)
-                }
-            )
+            guard let params = AppLinkQuery.parameters(in: comps) else { return nil }
 
             // Case A: rssscroller://pair?server=...&code=...
             if scheme == "rssscroller", comps.host?.lowercased() == "pair" {
@@ -922,7 +932,7 @@ public enum YouTubeTimestampParser {
         }
         guard let mRange = Range(match.range(at: 2), in: text), let minutes = Int(text[mRange]),
               let sRange = Range(match.range(at: 3), in: text), let seconds = Int(text[sRange]),
-              seconds < 60, (hours == 0 || minutes < 60) else {
+              seconds < 60, (match.range(at: 1).location == NSNotFound || minutes < 60) else {
             return nil
         }
         return hours * 3600 + minutes * 60 + seconds

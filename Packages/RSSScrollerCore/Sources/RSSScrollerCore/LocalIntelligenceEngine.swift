@@ -35,8 +35,9 @@ public enum LocalIntelligenceEngine {
             for j in entries.index(after: i)..<entries.endIndex {
                 let cand = entries[j]
                 if used.contains(cand.id) || cand.feedId == base.feedId { continue }
-                let pairKey = pairIdentifier(base.id, cand.id)
-                if cannotLink.contains(pairKey) { continue }
+                if !cannotLink.isEmpty && group.contains(where: {
+                    cannotLink.contains(pairIdentifier($0.id, cand.id))
+                }) { continue }
                 if abs(base.publishedAt.timeIntervalSince(cand.publishedAt)) > 72 * 3600 { continue }
                 let sim = jaccard(tokensByID[base.id] ?? [], tokensByID[cand.id] ?? [])
                 if sim >= 0.52 {

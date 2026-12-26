@@ -8,6 +8,7 @@ struct TabletopReaderView: View {
     @Environment(\.classicPalette) private var palette
     @Environment(\.duoLayout) private var metrics
 
+    @State private var previewID: Int?
     @State private var askContext: AskTarget?
     @State private var browserURL: URL?
     @State private var followNotice: String?
@@ -20,15 +21,15 @@ struct TabletopReaderView: View {
     }
 
     private var entries: [RSSEntry] {
-        let source = store.activeReaderEntries.isEmpty ? store.entries : store.activeReaderEntries
-        return store.collapsedEntries(from: source)
+        if store.activeReaderEntryID != nil && !store.activeReaderEntries.isEmpty { return store.activeReaderEntries }
+        return store.collapsedEntries(from: store.entries)
     }
 
     private var currentEntry: RSSEntry? {
         if let id = store.activeReaderEntryID {
             return store.allCachedEntriesByID[id] ?? entries.first(where: { $0.id == id })
         }
-        return entries.first
+        return entries.first(where: { $0.id == previewID }) ?? entries.first
     }
 
     private var currentIndex: Int {
@@ -77,6 +78,7 @@ struct TabletopReaderView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(palette.background)
+            .id(currentEntry?.id)
 
             // HINGE CLEARANCE GUTTER (zero interactive content across the physical fold)
             ZStack {
@@ -122,7 +124,7 @@ struct TabletopReaderView: View {
             SafariView(url: wrapped.url, entersReaderIfAvailable: store.preferences.safariReaderMode, accentColor: palette.accent)
                 .ignoresSafeArea()
         }
-        .onChange(of: store.activeReaderEntryID) { _, _ in
+        .onChange(of: currentEntry?.id) { _, _ in
             videoSeekSeconds = nil
         }
     }
@@ -181,8 +183,9 @@ struct TabletopReaderView: View {
                     step(by: -1, keepReading: isReading)
                 }
 
-                deckButton(isReading ? "List" : "Open", systemImage: isReading ? "list.bullet" : "doc.text", prominent: !isReading) {
+                deckButton(isReading ? "Preview" : "Open", systemImage: isReading ? "list.bullet" : "doc.text", prominent: !isReading) {
                     if isReading {
+                        previewID = entry.id
                         store.activeReaderEntryID = nil
                     } else {
                         store.openArticle(entry, within: entries)
@@ -282,11 +285,7 @@ struct TabletopReaderView: View {
         if keepReading {
             store.openArticle(next, within: entries)
         } else {
-            store.activeReaderEntries = entries
-            if delta > 0 && currentEntry?.isUnread == true, let cur = currentEntry {
-                store.setEntriesStatus([cur.id], status: .read)
-            }
-            store.activeReaderEntryID = next.id
+            previewID = next.id
         }
         Haptics.subtleSelection()
     }

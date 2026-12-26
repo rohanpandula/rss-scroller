@@ -39,7 +39,7 @@ _sync_lock = asyncio.Lock()
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    task = asyncio.create_task(background_sync_loop(settings, store, llm))
+    task = asyncio.create_task(background_sync_loop(settings, store, llm, _sync_lock))
     yield
     task.cancel()
     try:
@@ -195,8 +195,8 @@ async def ingest(payload: IngestRequest) -> dict[str, Any]:
                 "youtube_video_id": vid or "",
             }
         )
-    changed = store.upsert_articles(rows)
     async with _sync_lock:
+        changed = store.upsert_articles(rows)
         result = await run_sync_cycle(settings, store, llm, pull_miniflux=False, run_slow_checks=False)
     result["ingested"] = len(rows)
     result["changed"] = len(changed)
@@ -206,7 +206,10 @@ async def ingest(payload: IngestRequest) -> dict[str, Any]:
 @app.post("/api/v1/sync-now", dependencies=[Depends(require_token)])
 async def sync_now() -> dict[str, Any]:
     async with _sync_lock:
-        return await run_sync_cycle(settings, store, llm, pull_miniflux=True, run_slow_checks=True)
+        result = await run_sync_cycle(settings, store, llm, pull_miniflux=True, run_slow_checks=True)
+        if result.get("pull_failed"):
+            raise HTTPException(status_code=502, detail="Feed refresh failed. Indexed cached articles only.")
+        return result
 
 
 # Feature 1: Dedupe feedback
@@ -219,10 +222,11 @@ class DedupeFeedbackRequest(BaseModel):
 @app.post("/api/v1/dedupe/feedback", dependencies=[Depends(require_token)])
 async def dedupe_feedback(payload: DedupeFeedbackRequest) -> dict[str, Any]:
     kind = "cannot_link" if payload.action == "split" else "must_link"
-    store.add_cluster_constraint(payload.article_id, payload.other_article_id, kind)
-    clusters = await compute_clusters(store, llm, compute_divergence=False)
-    compute_triage_scores(store)
-    return {"clusters": clusters}
+    async with _sync_lock:
+        store.add_cluster_constraint(payload.article_id, payload.other_article_id, kind)
+        await compute_clusters(store, llm, compute_divergence=False)
+        compute_triage_scores(store)
+        return {"clusters": store.get_clusters()}
 
 
 # Feature 2: Triage feedback
@@ -546,6 +550,12 @@ async def pair_redeem(payload: PairRedeemRequest, request: Request) -> dict[str,
             detail="Too many failed pairing attempts. Please wait a minute and try again.",
         )
 
+    if not settings.miniflux_api_key or not settings.api_token:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Server pairing credentials are not configured.",
+        )
+
     code = payload.code.strip()
     if not _PAIR_CODE_RE.match(code):
         recent_failures.append(now)
@@ -565,12 +575,6 @@ async def pair_redeem(payload: PairRedeemRequest, request: Request) -> dict[str,
         )
 
     _pair_failures.pop(client_ip, None)
-
-    if not settings.miniflux_api_key or not settings.api_token:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Server pairing credentials are not configured.",
-        )
 
     server_url = (settings.public_base_url or str(request.base_url)).rstrip("/")
     return {

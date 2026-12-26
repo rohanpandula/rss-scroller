@@ -270,6 +270,7 @@ public struct MinifluxClient: Sendable {
         userId: Int,
         olderThan: Date? = nil
     ) async throws {
+        guard destination != .today else { throw MinifluxError.network("Mark Today stories by entry ID.") }
         if let olderThan {
             var offset = 0
             var idsToMark: [Int] = []

@@ -111,17 +111,21 @@ struct ServerSetupView: View {
                     }
                     .padding(.vertical, 2)
 
-                    Picker("Account", selection: $provider) {
+                    Picker("Account", selection: Binding(
+                        get: { provider },
+                        set: { newProvider in
+                            provider = newProvider
+                            baseURLString = newProvider.defaultBaseURL
+                            authMethod = .apiKey
+                            secret = ""
+                        }
+                    )) {
                         ForEach(BackendProvider.allCases) { p in
                             Text(p.label).tag(p)
                         }
                     }
                     .labelsHidden()
                     .pickerStyle(.segmented)
-                    .onChange(of: provider) { _, newProvider in
-                        baseURLString = newProvider.defaultBaseURL
-                        authMethod = .apiKey
-                    }
 
                     VStack(alignment: .leading, spacing: 12) {
                         labeledField("SERVER URL", text: $baseURLString, placeholder: provider.defaultBaseURL)

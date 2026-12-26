@@ -208,8 +208,8 @@ struct YouTubeReaderView: View {
             }
             .frame(maxWidth: 720, alignment: .leading)
             .padding(.horizontal, 18)
-            .padding(.top, 56)
-            .padding(.bottom, 86)
+            .padding(.top, 10)
+            .padding(.bottom, 16)
             .frame(maxWidth: .infinity)
             }
             .onChange(of: externalSeekSeconds?.wrappedValue) { _, newValue in

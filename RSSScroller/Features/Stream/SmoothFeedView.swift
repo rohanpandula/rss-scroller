@@ -73,11 +73,6 @@ struct SmoothFeedView: View {
                         } else {
                             ForEach(section.entries) { entry in
                                 row(entry, hideSourceName: !section.isTopic)
-                                    .onDisappear {
-                                        if store.preferences.autoMarkReadOnScroll && entry.isUnread && store.currentDestination != .readLater {
-                                            store.setEntriesStatus([entry.id], status: .read, showUndo: false)
-                                        }
-                                    }
                             }
                         }
                     }
@@ -95,11 +90,6 @@ struct SmoothFeedView: View {
                 } else {
                     ForEach(heroSplit.remainder) { entry in
                         row(entry, hideSourceName: store.currentDestination.feedId != nil)
-                            .onDisappear {
-                                if store.preferences.autoMarkReadOnScroll && entry.isUnread && store.currentDestination != .readLater {
-                                    store.setEntriesStatus([entry.id], status: .read, showUndo: false)
-                                }
-                            }
                     }
                 }
 
@@ -147,22 +137,18 @@ struct SmoothFeedView: View {
         }
     }
 
+    private func markThrough(_ entry: RSSEntry) {
+        guard let index = entries.firstIndex(where: { $0.id == entry.id }) else { return }
+        let ids = entries[...index].filter(\.isUnread).map(\.id)
+        store.setEntriesStatus(ids, status: .read, showUndo: true, label: "Marked \(ids.count) above read")
+    }
+
     private func row(_ entry: RSSEntry, hideSourceName: Bool = false) -> some View {
         SwipeableArticleRow(
             entry: entry,
             onTap: { onOpenArticle(entry) },
-            onShortSwipeLeft: { store.toggleReadStatus(for: entry.id) },
-            onLongSwipeLeft: {
-                guard let idx = entries.firstIndex(where: { $0.id == entry.id }) else { return }
-                let ids = entries[...idx].filter(\.isUnread).map(\.id)
-                store.setEntriesStatus(ids, status: .read, showUndo: true, label: "Marked \(ids.count) read")
-            },
-            onSwipeRight: { store.toggleBookmark(for: entry.id) },
-            onMarkAboveRead: {
-                guard let idx = entries.firstIndex(where: { $0.id == entry.id }) else { return }
-                let ids = entries[...idx].filter(\.isUnread).map(\.id)
-                store.setEntriesStatus(ids, status: .read, showUndo: true, label: "Marked \(ids.count) above read")
-            },
+            onMarkPageRead: { markThrough(entry) },
+            onMarkAboveRead: { markThrough(entry) },
             onFetchFullText: {
                 Task {
                     _ = await store.fetchFullContent(for: entry.id)
@@ -187,6 +173,13 @@ struct SmoothFeedView: View {
                     }
                 }
             )
+        }
+        .onGeometryChange(for: Bool.self) { geometry in
+            geometry.frame(in: .scrollView).maxY <= 0
+        } action: { wasAbove, isAbove in
+            guard !wasAbove && isAbove, store.preferences.autoMarkReadOnScroll,
+                  store.currentDestination != .readLater, entry.isUnread else { return }
+            store.setEntriesStatus([entry.id], status: .read)
         }
     }
 

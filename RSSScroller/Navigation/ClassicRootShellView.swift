@@ -31,6 +31,25 @@ struct ClassicRootShellView: View {
             }
         }
         .background(palette.background.ignoresSafeArea())
+        .confirmationDialog(
+            store.pendingMarkRead?.title ?? "",
+            isPresented: Binding(
+                get: { store.pendingMarkRead != nil },
+                set: { if !$0 { store.pendingMarkRead = nil } }
+            ),
+            titleVisibility: .visible,
+            presenting: store.pendingMarkRead
+        ) { request in
+            Button("Mark as Read", role: .destructive) { store.markAllAsRead(request) }
+            Button("Cancel", role: .cancel) {}
+        }
+        .onChange(of: store.preferences.sortOrder) { _, _ in
+            store.entries = store.sortedEntries(store.entries)
+            Task { await store.loadStream() }
+        }
+        .onChange(of: store.preferences.unreadOnly) { _, _ in
+            Task { await store.loadStream() }
+        }
         .platformFullScreenOrSheet(isPresented: Binding(
             get: { showsFullScreenCover },
             set: { presented in
@@ -347,7 +366,7 @@ struct ClassicRootShellView: View {
                 if let id = store.activeReaderEntryID { store.openAsk(for: id) }
             }
             .keyboardShortcut("a", modifiers: [])
-            Button("") { store.markAllAsRead() }
+            Button("") { store.requestMarkAllRead() }
                 .keyboardShortcut("a", modifiers: [.shift])
             Button("") { store.isShowingTriage = true }
                 .keyboardShortcut("t", modifiers: [])

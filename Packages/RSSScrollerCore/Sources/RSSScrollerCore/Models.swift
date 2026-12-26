@@ -228,6 +228,8 @@ public struct EntryFeedRef: Codable, Hashable, Sendable {
 }
 
 public struct RSSEntry: Codable, Identifiable, Hashable, Sendable {
+    /// Cloud providers use string IDs. Keep them available for offline replay after launch.
+    public var providerEntryID: String?
     public let id: Int
     public let feedId: Int
     public let title: String
@@ -280,6 +282,7 @@ public struct RSSEntry: Codable, Identifiable, Hashable, Sendable {
         case feedId = "feed_id"
         case title
         case url
+        case providerEntryID
         case commentsURL = "comments_url"
         case author
         case content
@@ -298,6 +301,7 @@ public struct RSSEntry: Codable, Identifiable, Hashable, Sendable {
         feedId = try container.decodeIfPresent(Int.self, forKey: .feedId) ?? 0
         title = try container.decodeIfPresent(String.self, forKey: .title) ?? "Untitled"
         url = try container.decodeIfPresent(String.self, forKey: .url) ?? ""
+        providerEntryID = try container.decodeIfPresent(String.self, forKey: .providerEntryID)
         commentsURL = try container.decodeIfPresent(String.self, forKey: .commentsURL) ?? ""
         author = try container.decodeIfPresent(String.self, forKey: .author) ?? ""
         content = try container.decodeIfPresent(String.self, forKey: .content) ?? ""

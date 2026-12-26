@@ -184,3 +184,22 @@ final class PageChunkerTests: XCTestCase {
         XCTAssertEqual(titleCompact, 6)
     }
 }
+
+extension PageChunkerTests {
+    func testSingleCardInShortViewport() {
+        for width in [352.0, 393.0] {
+            XCTAssertEqual(PageChunker.itemsPerPage(viewportHeight: 554, viewportWidth: width,
+                                                    viewMode: .cards, density: .comfortable, chromeHeight: 90), 1)
+        }
+    }
+}
+
+extension PageChunkerTests {
+    func testMixedCardHeightsKeepSmallRowsTogether() {
+        let items = (1...3).map { makeEntry($0) }
+        let pages = PageChunker.singleColumnCardPages(entries: items, height: 464, density: .compact, isCover: true) {
+            $0.id != 1
+        }
+        XCTAssertEqual(pages.map { $0.map(\.id) }, [[1, 2], [3]])
+    }
+}

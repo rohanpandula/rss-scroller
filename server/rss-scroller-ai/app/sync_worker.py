@@ -91,6 +91,7 @@ async def run_sync_cycle(
 ) -> dict[str, Any]:
     started = time.time()
     pulled = 0
+    pull_failed = False
 
     if pull_miniflux and settings.miniflux_url and settings.miniflux_api_key:
         try:
@@ -106,6 +107,7 @@ async def run_sync_cycle(
                 store.upsert_articles(normalized)
                 pulled = len(normalized)
         except Exception as exc:
+            pull_failed = True
             logger.warning("Miniflux pull failed: %s", exc)
 
     # Enrich missing hero images (og:image / twitter:image) for HN and text-only feeds
@@ -226,6 +228,7 @@ async def run_sync_cycle(
     elapsed = round(time.time() - started, 2)
     return {
         "pulled": pulled,
+        "pull_failed": pull_failed,
         "hero_images_enriched": hero_images_enriched,
         "full_text_enriched": full_text_enriched,
         "embedded": embedded_count,
@@ -239,11 +242,12 @@ async def run_sync_cycle(
     }
 
 
-async def background_sync_loop(settings: Settings, store: IntelligenceStore, llm: LLMClient) -> None:
+async def background_sync_loop(settings: Settings, store: IntelligenceStore, llm: LLMClient, lock: asyncio.Lock) -> None:
     await asyncio.sleep(2.0)
     while True:
         try:
-            summary = await run_sync_cycle(settings, store, llm, pull_miniflux=True, run_slow_checks=True)
+            async with lock:
+                summary = await run_sync_cycle(settings, store, llm, pull_miniflux=True, run_slow_checks=True)
             logger.info("Sync cycle done: %s", summary)
         except asyncio.CancelledError:
             raise

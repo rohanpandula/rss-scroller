@@ -73,10 +73,11 @@ struct SettingsView: View {
                                 .foregroundStyle(palette.metadata)
                         }
                     }
-                    Button("Re-index Feeds Now") {
+                    Button(store.isIndexing ? "Indexing…" : "Re-index Feeds Now") {
                         Task { await store.triggerAISyncNow() }
                     }
-                    .disabled(!store.hasAIConnection)
+                    .disabled(!store.hasAIConnection || store.isIndexing)
+                    if let message = store.indexMessage { Text(message).font(.footnote) }
                     Button("Enable Story & Alert Notifications") {
                         Task { await NotificationService.requestAuthorizationIfNeeded() }
                     }

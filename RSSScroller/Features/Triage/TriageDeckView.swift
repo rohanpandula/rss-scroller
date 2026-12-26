@@ -10,7 +10,8 @@ struct TriageDeckView: View {
     @State private var selectedBucket: TriageBucket? = nil
     @State private var dragOffset: CGSize = .zero
     @State private var processedCount: Int = 0
-    @State private var showUndoTip = false
+    @State private var isProcessing = false
+    @State private var cardUndoID: UUID?
     @State private var initialTotal: Int = 0
 
     private var queue: [RSSEntry] { store.triageQueue(bucket: selectedBucket) }
@@ -25,6 +26,9 @@ struct TriageDeckView: View {
 
                 if queue.isEmpty {
                     emptyState
+                    if store.undoBanner != nil {
+                        Button("Undo", action: undo).padding()
+                    }
                 } else if metrics.usesTabletopSplit, let top = queue.first {
                     VStack(spacing: 0) {
                         triageCard(entry: top, isTop: true)
@@ -65,6 +69,7 @@ struct TriageDeckView: View {
                     }
                 }
             }
+            .disabled(isProcessing)
             .background(palette.background)
             .navigationTitle("Triage")
             .inlineNavigationBarTitle()
@@ -296,7 +301,14 @@ struct TriageDeckView: View {
 
     private enum DeckAction { case skip, read, save }
 
+    private func undo() {
+        if let cardUndoID, cardUndoID == store.undoBanner?.id { processedCount = max(0, processedCount - 1) }
+        store.performUndo()
+    }
+
     private func performAction(_ action: DeckAction, on entry: RSSEntry) {
+        guard !isProcessing else { return }
+        isProcessing = true
         let targetOffset: CGSize = switch action {
         case .save: CGSize(width: 480, height: 0)
         case .skip: CGSize(width: -480, height: 0)
@@ -307,12 +319,13 @@ struct TriageDeckView: View {
             dragOffset = targetOffset
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+            isProcessing = false
             dragOffset = .zero
+            guard store.allCachedEntriesByID[entry.id]?.isUnread == true else { return }
             processedCount += 1
             switch action {
             case .save:
                 if !entry.starred { store.toggleBookmark(for: entry.id) }
-                store.recordBehavior(entryId: entry.id, eventType: .save)
                 store.setEntriesStatus([entry.id], status: .read, showUndo: false)
             case .skip:
                 store.recordBehavior(entryId: entry.id, eventType: .triageSkip)
@@ -321,6 +334,7 @@ struct TriageDeckView: View {
                 store.recordBehavior(entryId: entry.id, eventType: .triageSkim)
                 store.setEntriesStatus([entry.id], status: .read, showUndo: true, label: "Marked read")
             }
+            if action != .save { cardUndoID = store.undoBanner?.id }
         }
     }
 
@@ -390,7 +404,7 @@ struct TriageDeckView: View {
 
                 if store.undoBanner != nil {
                     Button {
-                        store.performUndo()
+                        undo()
                     } label: {
                         VStack(spacing: 4) {
                             Image(systemName: "arrow.uturn.backward")

@@ -55,6 +55,8 @@ public protocol FeedBackend: Sendable {
     ) async throws -> EntryListResponse
     func updateEntriesStatus(ids: [Int], status: EntryStatus) async throws
     func toggleBookmark(entryId: Int) async throws
+    func setBookmark(entryId: Int, starred: Bool) async throws
+    func restoreEntryIDs(_ entries: [RSSEntry])
     func markAllAsRead(destination: StreamDestination, userId: Int, olderThan: Date?) async throws
     func refreshAllFeeds() async throws
     func feedIconData(feedId: Int) async throws -> Data?
@@ -64,6 +66,26 @@ public protocol FeedBackend: Sendable {
     func discover(url: String) async throws -> [DiscoveredFeed]
     func exportOPML() async throws -> String
     func importOPML(_ xmlData: Data) async throws
+}
+
+extension FeedBackend {
+    public func restoreEntryIDs(_ entries: [RSSEntry]) {}
+    public func setBookmark(entryId: Int, starred: Bool) async throws {
+        try await toggleBookmark(entryId: entryId)
+    }
+}
+
+private func requireStreamID(_ id: String?) throws -> String {
+    guard let id, !id.isEmpty else { throw MinifluxError.network("Refresh feeds to load this stream.") }
+    return id
+}
+
+private func matchingEntries(_ entries: [RSSEntry], search: String?) -> EntryListResponse {
+    let query = search?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let matches = query.isEmpty ? entries : entries.filter {
+        ($0.title + " " + $0.sourceTitle + " " + $0.snippet).localizedCaseInsensitiveContains(query)
+    }
+    return EntryListResponse(total: matches.count, entries: matches)
 }
 
 extension MinifluxClient: FeedBackend {
@@ -81,11 +103,23 @@ public final class FeedlyCloudClient: FeedBackend, @unchecked Sendable {
     private let transport: any HTTPTransport
     private let lock = NSLock()
     private var entryIDMap: [Int: String] = [:]
+    private var savedIDs: Set<Int> = []
+
+    public func restoreEntryIDs(_ entries: [RSSEntry]) {
+        lock.withLock {
+            for entry in entries {
+                guard let raw = entry.providerEntryID else { continue }
+                entryIDMap[entry.id] = raw
+                if entry.starred { savedIDs.insert(entry.id) } else { savedIDs.remove(entry.id) }
+            }
+        }
+    }
     private var feedIDMap: [Int: String] = [:]
     private var categoryIDMap: [Int: String] = [:]
-    private var userID: String = ""
+    private var userID: String
 
-    public init(baseURL: URL = URL(string: "https://cloud.feedly.com")!, bearerToken: String, transport: any HTTPTransport = URLSessionHTTPTransport()) {
+    public init(baseURL: URL = URL(string: "https://cloud.feedly.com")!, bearerToken: String, userID: String = "", transport: any HTTPTransport = URLSessionHTTPTransport()) {
+        self.userID = userID
         self.baseURL = baseURL
         self.bearerToken = bearerToken
         self.transport = transport
@@ -206,9 +240,9 @@ public final class FeedlyCloudClient: FeedBackend, @unchecked Sendable {
         let streamId: String
         switch destination {
         case .feed(let fid, _):
-            streamId = lock.withLock { feedIDMap[fid] ?? "feed/\(fid)" }
+            streamId = try requireStreamID(lock.withLock { feedIDMap[fid] })
         case .category(let cid, _):
-            streamId = lock.withLock { categoryIDMap[cid] ?? "user/\(uid)/category/global.all" }
+            streamId = try requireStreamID(lock.withLock { categoryIDMap[cid] })
         case .readLater:
             streamId = "user/\(uid)/tag/global.saved"
         case .all, .today:
@@ -260,12 +294,15 @@ public final class FeedlyCloudClient: FeedBackend, @unchecked Sendable {
                     feed: EntryFeedRef(id: fid, title: (origin?["title"] as? String) ?? "Feed", siteURL: (origin?["htmlUrl"] as? String) ?? "")
                 )
             )
+            result[result.count - 1].providerEntryID = rawId
         }
-        return EntryListResponse(total: result.count, entries: result)
+        restoreEntryIDs(result)
+        return matchingEntries(result, search: search)
     }
 
     public func updateEntriesStatus(ids: [Int], status: EntryStatus) async throws {
         let rawIDs = lock.withLock { ids.compactMap { entryIDMap[$0] } }
+        guard rawIDs.count == ids.count else { throw MinifluxError.network("Refresh missing stories before syncing edits.") }
         guard !rawIDs.isEmpty else { return }
         let payload: [String: Any] = [
             "action": status == .read ? "markAsRead" : "keepUnread",
@@ -276,23 +313,31 @@ public final class FeedlyCloudClient: FeedBackend, @unchecked Sendable {
     }
 
     public func toggleBookmark(entryId: Int) async throws {
-        guard let rawId = lock.withLock({ entryIDMap[entryId] }) else { return }
+        try await setBookmark(entryId: entryId, starred: !lock.withLock { savedIDs.contains(entryId) })
+    }
+
+    public func setBookmark(entryId: Int, starred: Bool) async throws {
+        guard let rawId = lock.withLock({ entryIDMap[entryId] }) else { throw MinifluxError.network("Refresh the story before syncing its bookmark.") }
         let uid = lock.withLock { userID }
         let payload: [String: Any] = [
-            "action": "markAsSaved",
+            "action": starred ? "markAsSaved" : "markAsUnsaved",
             "type": "entries",
             "entryIds": [rawId],
             "tagIds": ["user/\(uid)/tag/global.saved"]
         ]
         _ = try await send(request(path: "/v3/markers", method: "POST", body: JSONSerialization.data(withJSONObject: payload)))
+        lock.withLock {
+            if starred { savedIDs.insert(entryId) } else { savedIDs.remove(entryId) }
+        }
     }
 
     public func markAllAsRead(destination: StreamDestination, userId: Int, olderThan: Date?) async throws {
+        guard destination != .today else { throw MinifluxError.network("Mark Today stories by entry ID.") }
         let uid = lock.withLock { userID }
         let streamId: String
         switch destination {
-        case .feed(let fid, _): streamId = lock.withLock { feedIDMap[fid] ?? "feed/\(fid)" }
-        case .category(let cid, _): streamId = lock.withLock { categoryIDMap[cid] ?? "user/\(uid)/category/global.all" }
+        case .feed(let fid, _): streamId = try requireStreamID(lock.withLock { feedIDMap[fid] })
+        case .category(let cid, _): streamId = try requireStreamID(lock.withLock { categoryIDMap[cid] })
         case .all, .today: streamId = "user/\(uid)/category/global.all"
         case .readLater: return
         }
@@ -316,12 +361,17 @@ public final class FeedlyCloudClient: FeedBackend, @unchecked Sendable {
         return stableIntID("feed/\(feedURL)")
     }
     public func deleteFeed(id: Int) async throws {
-        guard let rawId = lock.withLock({ feedIDMap[id] }) else { return }
+        let rawId = try requireStreamID(lock.withLock { feedIDMap[id] })
         let encoded = rawId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? rawId
         _ = try await send(request(path: "/v3/subscriptions/\(encoded)", method: "DELETE"))
     }
     public func fetchOriginalContent(entryId: Int, updateContent: Bool) async throws -> String { "" }
-    public func discover(url: String) async throws -> [DiscoveredFeed] { [] }
+    public func discover(url: String) async throws -> [DiscoveredFeed] {
+        guard let link = URL(string: url), let host = link.host, ["http", "https"].contains(link.scheme) else {
+            throw MinifluxError.invalidURL(url)
+        }
+        return [DiscoveredFeed(url: url, title: host, type: "Direct URL")]
+    }
     public func exportOPML() async throws -> String {
         let data = try await send(request(path: "/v3/opml"))
         return String(data: data, encoding: .utf8) ?? ""
@@ -341,6 +391,17 @@ public final class InoreaderClient: FeedBackend, @unchecked Sendable {
     private let transport: any HTTPTransport
     private let lock = NSLock()
     private var entryIDMap: [Int: String] = [:]
+    private var savedIDs: Set<Int> = []
+
+    public func restoreEntryIDs(_ entries: [RSSEntry]) {
+        lock.withLock {
+            for entry in entries {
+                guard let raw = entry.providerEntryID else { continue }
+                entryIDMap[entry.id] = raw
+                if entry.starred { savedIDs.insert(entry.id) } else { savedIDs.remove(entry.id) }
+            }
+        }
+    }
     private var feedIDMap: [Int: String] = [:]
     private var categoryIDMap: [Int: String] = [:]
 
@@ -370,7 +431,8 @@ public final class InoreaderClient: FeedBackend, @unchecked Sendable {
         req.setValue(authHeader, forHTTPHeaderField: "Authorization")
         if let form {
             req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
-            let bodyStr = form.map { "\($0.key)=\($0.value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? "")" }.joined(separator: "&")
+            let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
+            let bodyStr = form.map { "\($0.key)=\($0.value.addingPercentEncoding(withAllowedCharacters: allowed) ?? "")" }.joined(separator: "&")
             req.httpBody = Data(bodyStr.utf8)
         }
         return req
@@ -461,8 +523,8 @@ public final class InoreaderClient: FeedBackend, @unchecked Sendable {
     ) async throws -> EntryListResponse {
         let stream: String
         switch destination {
-        case .feed(let fid, _): stream = lock.withLock { feedIDMap[fid] ?? "feed/\(fid)" }
-        case .category(let cid, _): stream = lock.withLock { categoryIDMap[cid] ?? "user/-/state/com.google/reading-list" }
+        case .feed(let fid, _): stream = try requireStreamID(lock.withLock { feedIDMap[fid] })
+        case .category(let cid, _): stream = try requireStreamID(lock.withLock { categoryIDMap[cid] })
         case .readLater: stream = "user/-/state/com.google/starred"
         case .all, .today: stream = "user/-/state/com.google/reading-list"
         }
@@ -511,12 +573,15 @@ public final class InoreaderClient: FeedBackend, @unchecked Sendable {
                     feed: EntryFeedRef(id: fid, title: (origin?["title"] as? String) ?? "Feed", siteURL: (origin?["htmlUrl"] as? String) ?? "")
                 )
             )
+            out[out.count - 1].providerEntryID = rawId
         }
-        return EntryListResponse(total: out.count, entries: out)
+        restoreEntryIDs(out)
+        return matchingEntries(out, search: search)
     }
 
     public func updateEntriesStatus(ids: [Int], status: EntryStatus) async throws {
         let rawIDs = lock.withLock { ids.compactMap { entryIDMap[$0] } }
+        guard rawIDs.count == ids.count else { throw MinifluxError.network("Refresh missing stories before syncing edits.") }
         for rid in rawIDs {
             let key = status == .read ? "a" : "r"
             _ = try await send(makeRequest(path: "/reader/api/0/edit-tag", method: "POST", form: ["i": rid, key: "user/-/state/com.google/read"]))
@@ -524,15 +589,23 @@ public final class InoreaderClient: FeedBackend, @unchecked Sendable {
     }
 
     public func toggleBookmark(entryId: Int) async throws {
-        guard let rid = lock.withLock({ entryIDMap[entryId] }) else { return }
-        _ = try await send(makeRequest(path: "/reader/api/0/edit-tag", method: "POST", form: ["i": rid, "a": "user/-/state/com.google/starred"]))
+        try await setBookmark(entryId: entryId, starred: !lock.withLock { savedIDs.contains(entryId) })
+    }
+
+    public func setBookmark(entryId: Int, starred: Bool) async throws {
+        guard let rid = lock.withLock({ entryIDMap[entryId] }) else { throw MinifluxError.network("Refresh the story before syncing its bookmark.") }
+        _ = try await send(makeRequest(path: "/reader/api/0/edit-tag", method: "POST", form: ["i": rid, starred ? "a" : "r": "user/-/state/com.google/starred"]))
+        lock.withLock {
+            if starred { savedIDs.insert(entryId) } else { savedIDs.remove(entryId) }
+        }
     }
 
     public func markAllAsRead(destination: StreamDestination, userId: Int, olderThan: Date?) async throws {
+        guard destination != .today else { throw MinifluxError.network("Mark Today stories by entry ID.") }
         let stream: String
         switch destination {
-        case .feed(let fid, _): stream = lock.withLock { feedIDMap[fid] ?? "feed/\(fid)" }
-        case .category(let cid, _): stream = lock.withLock { categoryIDMap[cid] ?? "user/-/state/com.google/reading-list" }
+        case .feed(let fid, _): stream = try requireStreamID(lock.withLock { feedIDMap[fid] })
+        case .category(let cid, _): stream = try requireStreamID(lock.withLock { categoryIDMap[cid] })
         case .all, .today: stream = "user/-/state/com.google/reading-list"
         case .readLater: return
         }
@@ -547,11 +620,16 @@ public final class InoreaderClient: FeedBackend, @unchecked Sendable {
         return stableIntID("feed/\(feedURL)")
     }
     public func deleteFeed(id: Int) async throws {
-        guard let rawId = lock.withLock({ feedIDMap[id] }) else { return }
+        let rawId = try requireStreamID(lock.withLock { feedIDMap[id] })
         _ = try await send(makeRequest(path: "/reader/api/0/subscription/edit", method: "POST", form: ["ac": "unsubscribe", "s": rawId]))
     }
     public func fetchOriginalContent(entryId: Int, updateContent: Bool) async throws -> String { "" }
-    public func discover(url: String) async throws -> [DiscoveredFeed] { [] }
+    public func discover(url: String) async throws -> [DiscoveredFeed] {
+        guard let link = URL(string: url), let host = link.host, ["http", "https"].contains(link.scheme) else {
+            throw MinifluxError.invalidURL(url)
+        }
+        return [DiscoveredFeed(url: url, title: host, type: "Direct URL")]
+    }
     public func exportOPML() async throws -> String {
         let data = try await send(makeRequest(path: "/reader/api/0/subscription/export"))
         return String(data: data, encoding: .utf8) ?? ""

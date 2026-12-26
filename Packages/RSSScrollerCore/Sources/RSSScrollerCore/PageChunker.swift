@@ -41,12 +41,36 @@ public enum PageChunker {
                     ? (density == .compact ? 236.0 : 284.0)
                     : (density == .compact ? 290.0 : 350.0)
                 let rows = max(1, Int(floor(usableHeight / cardHeight)))
-                return max(2, min(rows, 3))
+                return max(1, min(rows, 3))
             }
 
         case .fullArticles:
             return 1
         }
+    }
+
+    /// A compact card without artwork needs much less room than a full image card.
+    public static func singleColumnCardPages(
+        entries: [RSSEntry], height: Double, density: ViewDensity, isCover: Bool,
+        hasImage: (RSSEntry) -> Bool
+    ) -> [[RSSEntry]] {
+        let imageHeight = isCover ? (density == .compact ? 116.0 : 148.0) : (density == .compact ? 148.0 : 184.0)
+        var pages: [[RSSEntry]] = []
+        var page: [RSSEntry] = []
+        var used = 0.0
+        for entry in entries {
+            let textHeight = (density == .compact ? 94.0 : 100.0) + (entry.snippet.isEmpty ? 0 : 40)
+            let required = textHeight + (hasImage(entry) ? imageHeight : 4) + 12
+            if !page.isEmpty && (used + required > height || page.count == 3) {
+                pages.append(page)
+                page = []
+                used = 0
+            }
+            page.append(entry)
+            used += required
+        }
+        if !page.isEmpty { pages.append(page) }
+        return pages
     }
 
     public static func paginate(entries: [RSSEntry], pageSize: Int) -> [[RSSEntry]] {

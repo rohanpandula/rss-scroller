@@ -261,7 +261,7 @@ struct LeftDrawerView: View {
             .contextMenu {
                 Button {
                     store.selectDestination(dest)
-                    store.markAllAsRead()
+                    store.requestMarkAllRead()
                 } label: {
                     Label("Mark Topic Read", systemImage: "checkmark.circle")
                 }
@@ -323,7 +323,7 @@ struct LeftDrawerView: View {
         .contextMenu {
             Button {
                 store.selectDestination(dest)
-                store.markAllAsRead()
+                store.requestMarkAllRead()
             } label: {
                 Label("Mark Feed Read", systemImage: "checkmark")
             }

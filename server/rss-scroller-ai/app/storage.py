@@ -220,8 +220,13 @@ class IntelligenceStore:
             for item in items:
                 aid = int(item["id"])
                 existing = self._conn.execute(
-                    "SELECT title, plain_text, status, starred FROM articles WHERE id=?", (aid,)
+                    "SELECT title, url, plain_text, reading_time, full_text_fetched FROM articles WHERE id=?", (aid,)
                 ).fetchone()
+                same_url = existing is not None and existing["url"] == item.get("url", "")
+                text = item.get("plain_text", "")
+                minutes = int(item.get("reading_time", 1))
+                if same_url and existing["full_text_fetched"] and len(existing["plain_text"]) > len(text):
+                    text, minutes = existing["plain_text"], existing["reading_time"]
                 self._conn.execute(
                     """
                     INSERT INTO articles (
@@ -230,6 +235,8 @@ class IntelligenceStore:
                         hero_image_url, is_youtube, youtube_video_id, updated_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
+                        source_provider=excluded.source_provider,
+                        feed_id=excluded.feed_id,
                         feed_title=excluded.feed_title,
                         category_title=excluded.category_title,
                         title=excluded.title,
@@ -241,7 +248,10 @@ class IntelligenceStore:
                         status=excluded.status,
                         starred=excluded.starred,
                         reading_time=excluded.reading_time,
-                        hero_image_url=CASE WHEN excluded.hero_image_url != '' THEN excluded.hero_image_url ELSE articles.hero_image_url END,
+                        full_text_fetched=CASE WHEN articles.url=excluded.url THEN articles.full_text_fetched ELSE 0 END,
+                        hero_checked=CASE WHEN articles.url=excluded.url THEN articles.hero_checked ELSE 0 END,
+                        hero_image_url=CASE WHEN articles.url!=excluded.url OR excluded.hero_image_url != ''
+                            THEN excluded.hero_image_url ELSE articles.hero_image_url END,
                         is_youtube=excluded.is_youtube,
                         youtube_video_id=excluded.youtube_video_id,
                         updated_at=excluded.updated_at
@@ -256,20 +266,19 @@ class IntelligenceStore:
                         item.get("url", ""),
                         item.get("author", ""),
                         item.get("content_html", ""),
-                        item.get("plain_text", ""),
+                        text,
                         item.get("published_at", now),
                         item.get("status", "unread"),
                         1 if item.get("starred") else 0,
-                        int(item.get("reading_time", 1)),
+                        minutes,
                         item.get("hero_image_url", ""),
                         1 if item.get("is_youtube") else 0,
                         item.get("youtube_video_id", ""),
                         now,
                     ),
                 )
-                if existing is None or existing["title"] != item.get("title", "") or (
-                    len(existing["plain_text"]) < 40 and len(item.get("plain_text", "")) >= 40
-                ):
+                if not same_url or existing["title"] != item.get("title", "") or existing["plain_text"] != text:
+                    self._conn.execute("DELETE FROM embeddings WHERE article_id=?", (aid,))
                     changed_ids.append(aid)
             self._conn.commit()
         return changed_ids

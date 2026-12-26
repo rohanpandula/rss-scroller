@@ -40,28 +40,6 @@ struct DiscussionReaderView: View {
         return nil
     }
 
-    private var effectiveArticleEntry: RSSEntry {
-        guard let artURL = resolvedArticleURL, artURL.absoluteString != entry.url else {
-            return entry
-        }
-        return RSSEntry(
-            id: entry.id,
-            feedId: entry.feedId,
-            title: entry.title,
-            url: artURL.absoluteString,
-            commentsURL: target.commentsURL.absoluteString,
-            author: entry.author,
-            content: "",
-            publishedAt: entry.publishedAt,
-            createdAt: entry.createdAt,
-            status: entry.status,
-            starred: entry.starred,
-            readingTime: entry.readingTime,
-            feed: entry.feed,
-            enclosures: entry.enclosures
-        )
-    }
-
     private var commentCountLabel: String {
         if let count = thread?.comments.count, count > 0 {
             return "Comments (\(count))"
@@ -76,12 +54,13 @@ struct DiscussionReaderView: View {
         VStack(spacing: 0) {
             topDiscussionHeader
 
-            if mode == .article, resolvedArticleURL != nil {
-                ArticleDetailView(
-                    entry: effectiveArticleEntry,
-                    onTapContent: onTapContent,
-                    onAskPassage: onAskPassage
-                )
+            if mode == .article, let url = resolvedArticleURL {
+                if url.absoluteString == entry.url {
+                    ArticleDetailView(entry: entry, onTapContent: onTapContent, onAskPassage: onAskPassage)
+                } else {
+                    // A self-post and its outbound link share an entry ID, but not their content.
+                    DiscussionWebView(url: url)
+                }
             } else {
                 commentsSurface
             }
@@ -225,7 +204,7 @@ struct DiscussionReaderView: View {
             }
         }
         .padding(.horizontal, 14)
-        .padding(.top, 56)
+        .padding(.top, 10)
         .padding(.bottom, 10)
         .background(palette.background)
         .overlay(alignment: .bottom) {
@@ -251,7 +230,6 @@ struct DiscussionReaderView: View {
             VStack(spacing: 0) {
                 DiscussionWebView(url: target.commentsURL)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding(.bottom, 64)
             }
         } else if let thread {
             let visibleComments = computeVisibleComments(from: thread.comments)
@@ -314,7 +292,7 @@ struct DiscussionReaderView: View {
                 .frame(maxWidth: 720, alignment: .leading)
                 .padding(.horizontal, 14)
                 .padding(.top, 12)
-                .padding(.bottom, 88)
+                .padding(.bottom, 16)
                 .frame(maxWidth: .infinity)
                 .contentShape(Rectangle())
                 .onTapGesture(perform: onTapContent)
@@ -414,8 +392,9 @@ struct DiscussionReaderView: View {
                                 .monospacedDigit()
                                 .foregroundStyle(palette.metadata)
                         }
-                        if !comment.createdAt.isEmpty {
-                            Text("· \(relativeTime(from: comment.createdAt))")
+                        let age = relativeTime(from: comment.createdAt)
+                        if !age.isEmpty {
+                            Text("· \(age)")
                                 .font(.system(size: 10.5))
                                 .foregroundStyle(palette.metadata)
                         }
@@ -460,7 +439,9 @@ struct DiscussionReaderView: View {
         let fmt = ISO8601DateFormatter()
         fmt.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
         let date = fmt.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)
-        guard let date else { return "" }
+        guard let date else {
+            return iso.range(of: "^[0-9]+[mhd]$", options: .regularExpression) == nil ? "" : iso
+        }
         let diff = Int(max(0, Date().timeIntervalSince(date)))
         if diff < 3600 { return "\(max(1, diff / 60))m" }
         if diff < 86400 { return "\(diff / 3600)h" }

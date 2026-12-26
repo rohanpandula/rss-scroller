@@ -35,16 +35,60 @@ struct ArticlePagerView: View {
         ZStack {
             palette.background.ignoresSafeArea()
 
-            if !entries.isEmpty {
-                #if os(iOS)
-                TabView(selection: $selectedID) {
-                    ForEach(entries) { entry in
+            VStack(spacing: 0) {
+                if chromeVisible { topBar }
+                if !entries.isEmpty {
+                    #if os(iOS)
+                    TabView(selection: $selectedID) {
+                        ForEach(entries) { entry in
+                            Group {
+                                if let vid = entry.youtubeVideoID {
+                                    YouTubeReaderView(
+                                        entry: entry,
+                                        videoID: vid,
+                                        externalSeekSeconds: entry.id == selectedID ? $videoSeekSeconds : nil
+                                    ) {
+                                        askTarget = AskContext(entry: entry, passage: "")
+                                    }
+                                } else if let discussion = DiscussionDetector.detect(entry: entry) {
+                                    DiscussionReaderView(
+                                        entry: entry,
+                                        target: discussion,
+                                        onTapContent: {
+                                            withAnimation(.easeInOut(duration: 0.2)) {
+                                                chromeVisible.toggle()
+                                            }
+                                        },
+                                        onAskPassage: { passage in
+                                            askTarget = AskContext(entry: entry, passage: passage)
+                                        }
+                                    )
+                                } else {
+                                    ArticleDetailView(
+                                        entry: entry,
+                                        onTapContent: {
+                                            withAnimation(.easeInOut(duration: 0.2)) {
+                                                chromeVisible.toggle()
+                                            }
+                                        },
+                                        onAskPassage: { passage in
+                                            askTarget = AskContext(entry: entry, passage: passage)
+                                        }
+                                    )
+                                }
+                            }
+                            .tag(entry.id)
+                        }
+                    }
+                    .tabViewStyle(.page(indexDisplayMode: .never))
+                    #else
+                    if let entry = currentEntry {
                         Group {
                             if let vid = entry.youtubeVideoID {
                                 YouTubeReaderView(
                                     entry: entry,
                                     videoID: vid,
-                                    externalSeekSeconds: entry.id == selectedID ? $videoSeekSeconds : nil
+                                    externalSeekSeconds: $videoSeekSeconds
                                 ) {
                                     askTarget = AskContext(entry: entry, passage: "")
                                 }
@@ -52,11 +96,7 @@ struct ArticlePagerView: View {
                                 DiscussionReaderView(
                                     entry: entry,
                                     target: discussion,
-                                    onTapContent: {
-                                        withAnimation(.easeInOut(duration: 0.2)) {
-                                            chromeVisible.toggle()
-                                        }
-                                    },
+                                    onTapContent: {},
                                     onAskPassage: { passage in
                                         askTarget = AskContext(entry: entry, passage: passage)
                                     }
@@ -64,61 +104,19 @@ struct ArticlePagerView: View {
                             } else {
                                 ArticleDetailView(
                                     entry: entry,
-                                    onTapContent: {
-                                        withAnimation(.easeInOut(duration: 0.2)) {
-                                            chromeVisible.toggle()
-                                        }
-                                    },
+                                    onTapContent: {},
                                     onAskPassage: { passage in
                                         askTarget = AskContext(entry: entry, passage: passage)
                                     }
                                 )
                             }
                         }
-                        .tag(entry.id)
+                        .id(entry.id)
                     }
+                    #endif
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .ignoresSafeArea(edges: .bottom)
-                #else
-                if let entry = currentEntry {
-                    Group {
-                        if let vid = entry.youtubeVideoID {
-                            YouTubeReaderView(
-                                entry: entry,
-                                videoID: vid,
-                                externalSeekSeconds: $videoSeekSeconds
-                            ) {
-                                askTarget = AskContext(entry: entry, passage: "")
-                            }
-                        } else if let discussion = DiscussionDetector.detect(entry: entry) {
-                            DiscussionReaderView(
-                                entry: entry,
-                                target: discussion,
-                                onTapContent: {},
-                                onAskPassage: { passage in
-                                    askTarget = AskContext(entry: entry, passage: passage)
-                                }
-                            )
-                        } else {
-                            ArticleDetailView(
-                                entry: entry,
-                                onTapContent: {},
-                                onAskPassage: { passage in
-                                    askTarget = AskContext(entry: entry, passage: passage)
-                                }
-                            )
-                        }
-                    }
-                    .id(entry.id)
-                }
-                #endif
-            }
 
-            if chromeVisible {
-                VStack(spacing: 0) {
-                    topBar
-                    Spacer()
+                if chromeVisible {
                     if let followNotice {
                         Text(followNotice)
                             .font(.caption.weight(.semibold))
@@ -132,7 +130,6 @@ struct ArticlePagerView: View {
                         bottomBar(current)
                     }
                 }
-                .transition(.opacity)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -146,6 +143,9 @@ struct ArticlePagerView: View {
             }
         }
         .onChange(of: selectedID) { _, newID in
+            guard store.activeReaderEntryID != nil, entries.contains(where: { $0.id == newID }) else { return }
+            store.activeReaderEntryID = newID
+            chromeVisible = true
             videoSeekSeconds = nil
             if let entry = store.allCachedEntriesByID[newID] ?? entries.first(where: { $0.id == newID }),
                entry.isUnread {

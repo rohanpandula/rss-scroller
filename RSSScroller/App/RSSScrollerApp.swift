@@ -44,7 +44,7 @@ struct RSSScrollerApp: App {
                 Button("Full Articles") { store.preferences.defaultView = .fullArticles }
                     .keyboardShortcut("4", modifiers: .command)
                 Divider()
-                Button("Search Stream") { store.isSearchActive.toggle() }
+                Button("Search Stream") { store.toggleSearch() }
                     .keyboardShortcut("f", modifiers: .command)
                 Toggle("Dedupe Across Feeds", isOn: Binding(
                     get: { store.preferences.dedupeEnabled },
@@ -77,9 +77,9 @@ struct RSSScrollerApp: App {
                 }
                 .keyboardShortcut("a", modifiers: [])
                 Divider()
-                Button("Mark All Read") { store.markAllAsRead() }
+                Button("Mark All Read") { store.requestMarkAllRead() }
                     .keyboardShortcut("a", modifiers: [.shift])
-                Button("Mark All Read (Cmd+Shift+R)") { store.markAllAsRead() }
+                Button("Mark All Read (Cmd+Shift+R)") { store.requestMarkAllRead() }
                     .keyboardShortcut("r", modifiers: [.command, .shift])
             }
         }

@@ -105,8 +105,8 @@ struct ArticleDetailView: View {
             }
             .frame(maxWidth: 720, alignment: .leading)
             .padding(.horizontal, 20)
-            .padding(.top, 56)
-            .padding(.bottom, 86)
+            .padding(.top, 10)
+            .padding(.bottom, 16)
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
             .onTapGesture(perform: onTapContent)
@@ -235,22 +235,12 @@ struct ArticleDetailView: View {
                 .foregroundStyle(palette.titleUnread)
                 .fixedSize(horizontal: false, vertical: true)
 
-            HStack(spacing: 6) {
-                if !currentEntry.author.isEmpty {
-                    Text(currentEntry.author)
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(palette.snippet)
-                    Text("·").foregroundStyle(palette.metadata)
-                }
-                Text(formattedDate(currentEntry.publishedAt))
-                    .font(.system(size: 13))
-                    .foregroundStyle(palette.metadata)
-                Text("·").foregroundStyle(palette.metadata)
-                Text("\(currentEntry.effectiveReadingTimeMinutes) min read")
-                    .font(.system(size: 13))
-                    .monospacedDigit()
-                    .foregroundStyle(palette.metadata)
-            }
+            Text([currentEntry.author, formattedDate(currentEntry.publishedAt),
+                  "\(currentEntry.effectiveReadingTimeMinutes) min read"]
+                .filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(.system(size: 13))
+                .foregroundStyle(palette.metadata)
+                .fixedSize(horizontal: false, vertical: true)
 
             Rectangle()
                 .fill(palette.hairline)

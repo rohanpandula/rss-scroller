@@ -15,6 +15,9 @@ struct WatchQueriesView: View {
     var body: some View {
         NavigationStack {
             List {
+                if let error = store.activityError {
+                    Text(error).font(.footnote).foregroundStyle(.red)
+                }
                 Section("New Semantic Alert") {
                     TextField("e.g. Mercedes MB.DRIVE ASSIST PRO pricing", text: $newQueryText)
                     Picker("Sensitivity", selection: $newSensitivity) {
@@ -135,6 +138,7 @@ struct WatchQueriesView: View {
                     }
                 }
             }
+            .onDisappear { store.activityError = nil }
             .navigationTitle("Alerts")
             .inlineNavigationBarTitle()
             .toolbar {

@@ -12,6 +12,9 @@ struct FollowedStoriesView: View {
     var body: some View {
         NavigationStack {
             List {
+                if let error = store.activityError {
+                    Text(error).font(.footnote).foregroundStyle(.red)
+                }
                 if store.followedStories.isEmpty {
                     Section {
                         VStack(spacing: 10) {
@@ -35,6 +38,7 @@ struct FollowedStoriesView: View {
                     }
                 }
             }
+            .onDisappear { store.activityError = nil }
             .navigationTitle("Following")
             .inlineNavigationBarTitle()
             .toolbar {

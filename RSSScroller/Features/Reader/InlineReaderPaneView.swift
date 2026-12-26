@@ -44,7 +44,8 @@ struct InlineReaderPaneView: View {
             palette.background
 
             if let entry = activeEntry {
-                ZStack(alignment: .bottom) {
+                VStack(spacing: 0) {
+                    paneHeader(for: entry)
                     Group {
                         if let vid = entry.youtubeVideoID {
                             YouTubeReaderView(
@@ -86,11 +87,8 @@ struct InlineReaderPaneView: View {
                         }
                         floatingToolbar(for: entry)
                     }
-                    .padding(.bottom, 12)
+                    .padding(.vertical, 8)
                     .padding(.horizontal, 14)
-                }
-                .overlay(alignment: .top) {
-                    paneHeader(for: entry)
                 }
                 .id(entry.id)
             } else {

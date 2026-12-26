@@ -3,6 +3,14 @@ import Foundation
 public enum PendingMutation: Codable, Equatable, Sendable {
     case setStatus(entryIDs: [Int], status: EntryStatus)
     case toggleBookmark(entryId: Int)
+    case setBookmark(entryId: Int, starred: Bool)
+
+    public var entryIDs: [Int] {
+        switch self {
+        case .setStatus(let ids, _): ids
+        case .toggleBookmark(let id), .setBookmark(let id, _): [id]
+        }
+    }
 }
 
 public struct CachedSnapshot: Codable, Sendable {
@@ -76,6 +84,14 @@ public actor LocalCacheStore {
     public func enqueueMutation(_ mutation: PendingMutation) throws {
         var queue = loadPendingMutations()
         queue.append(mutation)
+        try savePendingMutations(queue)
+    }
+
+    /// A replay may have suspended while another action was queued.
+    public func acknowledge(_ mutation: PendingMutation) throws {
+        var queue = loadPendingMutations()
+        guard queue.first == mutation else { return }
+        queue.removeFirst()
         try savePendingMutations(queue)
     }
 

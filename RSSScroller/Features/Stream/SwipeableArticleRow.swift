@@ -4,9 +4,7 @@ import SwiftUI
 struct SwipeableArticleRow<Content: View>: View {
     let entry: RSSEntry
     let onTap: () -> Void
-    let onShortSwipeLeft: () -> Void
-    let onLongSwipeLeft: () -> Void
-    let onSwipeRight: () -> Void
+    let onMarkPageRead: () -> Void
     let onMarkAboveRead: () -> Void
     let onFetchFullText: () -> Void
     let onOpenBrowser: () -> Void
@@ -43,12 +41,12 @@ struct SwipeableArticleRow<Content: View>: View {
         .clipped()
         .contextMenu {
             Button {
-                onSwipeRight()
+                store.toggleBookmark(for: entry.id)
             } label: {
                 Label(entry.starred ? "Remove from Read Later" : "Save for Later", systemImage: entry.starred ? "bookmark.slash" : "bookmark")
             }
             Button {
-                onShortSwipeLeft()
+                store.toggleReadStatus(for: entry.id)
             } label: {
                 Label(entry.isUnread ? "Mark as Read" : "Keep Unread", systemImage: entry.isUnread ? "checkmark.circle" : "circle.fill")
             }
@@ -156,6 +154,15 @@ struct SwipeableArticleRow<Content: View>: View {
         }
     }
 
+    private func perform(_ action: SwipeActionType) {
+        switch action {
+        case .toggleRead: store.toggleReadStatus(for: entry.id)
+        case .toggleSaveForLater: store.toggleBookmark(for: entry.id)
+        case .markPageRead: onMarkPageRead()
+        case .none: break
+        }
+    }
+
     private var horizontalSwipeGesture: some Gesture {
         DragGesture(minimumDistance: 12)
             .onChanged { value in
@@ -194,12 +201,12 @@ struct SwipeableArticleRow<Content: View>: View {
                 }
                 guard lockedAxis == .horizontal else { return }
                 let finalX = value.translation.width
-                if finalX <= longLeftThreshold && store.preferences.swipeLeftLong != .none {
-                    onLongSwipeLeft()
-                } else if finalX <= shortLeftThreshold && store.preferences.swipeLeftShort != .none {
-                    onShortSwipeLeft()
-                } else if finalX >= rightThreshold && store.preferences.swipeRight != .none {
-                    onSwipeRight()
+                if finalX <= longLeftThreshold {
+                    perform(store.preferences.swipeLeftLong)
+                } else if finalX <= shortLeftThreshold {
+                    perform(store.preferences.swipeLeftShort)
+                } else if finalX >= rightThreshold {
+                    perform(store.preferences.swipeRight)
                 }
                 withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
                     offsetX = 0

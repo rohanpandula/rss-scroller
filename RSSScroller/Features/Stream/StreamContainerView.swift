@@ -7,7 +7,6 @@ struct StreamContainerView: View {
     @Environment(ScrollerStore.self) private var store
     @Environment(\.classicPalette) private var palette
     @Environment(\.duoLayout) private var metrics
-    @State private var confirmMarkAllPresented = false
 
     private var activeViewMode: FeedViewMode {
         store.preferences.effectiveView(for: store.currentDestination)
@@ -22,7 +21,7 @@ struct StreamContainerView: View {
                 searchBar
             }
 
-            if let errorBanner = store.errorBanner {
+            if let errorBanner = store.errorBanner ?? (store.streamLoadFailed && !store.entries.isEmpty ? "Refresh failed. Showing cached stories." : nil) {
                 HStack(spacing: 8) {
                     Image(systemName: "wifi.exclamationmark")
                         .font(.system(size: 13, weight: .semibold))
@@ -30,7 +29,7 @@ struct StreamContainerView: View {
                         .font(.system(size: 12.5))
                         .lineLimit(1)
                     Spacer()
-                    Button("Dismiss") { store.errorBanner = nil }
+                    Button("Dismiss") { store.errorBanner = nil; store.streamLoadFailed = false }
                         .font(.system(size: 12, weight: .semibold))
                         .buttonStyle(.plain)
                 }
@@ -54,16 +53,6 @@ struct StreamContainerView: View {
             .animation(.spring(response: 0.28, dampingFraction: 0.9), value: store.undoBanner?.id)
         }
         .background(palette.background)
-        .confirmationDialog(
-            "Mark all stories in \(store.currentDestination.title) as read?",
-            isPresented: $confirmMarkAllPresented,
-            titleVisibility: .visible
-        ) {
-            Button("Mark All as Read", role: .destructive) {
-                store.markAllAsRead()
-            }
-            Button("Cancel", role: .cancel) {}
-        }
     }
 
     private var topHeader: some View {
@@ -122,12 +111,12 @@ struct StreamContainerView: View {
                         Label("Mark All as Read", systemImage: "checkmark.circle")
                     }
                     Button {
-                        store.markAllAsRead(olderThan: Date().addingTimeInterval(-24 * 3600))
+                        store.requestMarkAllRead(olderThan: Date().addingTimeInterval(-24 * 3600))
                     } label: {
                         Label("Older than 1 Day", systemImage: "clock")
                     }
                     Button {
-                        store.markAllAsRead(olderThan: Date().addingTimeInterval(-7 * 24 * 3600))
+                        store.requestMarkAllRead(olderThan: Date().addingTimeInterval(-7 * 24 * 3600))
                     } label: {
                         Label("Older than 1 Week", systemImage: "calendar")
                     }
@@ -197,8 +186,6 @@ struct StreamContainerView: View {
                 ForEach(SortOrder.allCases) { order in
                     Button {
                         store.preferences.sortOrder = order
-                        store.entries = store.sortedEntries(store.entries)
-                        Task { await store.loadStream(resetSession: true) }
                     } label: {
                         HStack {
                             Text("Sort: \(order.label)")
@@ -208,7 +195,6 @@ struct StreamContainerView: View {
                 }
                 Button {
                     store.preferences.unreadOnly.toggle()
-                    Task { await store.loadStream(resetSession: true) }
                 } label: {
                     Label(store.preferences.unreadOnly ? "Showing Unread Only" : "Showing All Articles",
                           systemImage: store.preferences.unreadOnly ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
@@ -263,7 +249,7 @@ struct StreamContainerView: View {
 
             Section {
                 Button {
-                    store.isSearchActive.toggle()
+                    store.toggleSearch()
                 } label: {
                     Label(store.isSearchActive ? "Hide Search" : "Search Stream", systemImage: "magnifyingglass")
                 }
@@ -323,7 +309,8 @@ struct StreamContainerView: View {
 
     @ViewBuilder
     private var contentBody: some View {
-        if store.isLoadingStream && store.entries.isEmpty {
+        let displayEntries = store.collapsedEntries(from: store.entries)
+        if store.isLoadingStream && displayEntries.isEmpty {
             VStack(spacing: 12) {
                 ProgressView()
                     .tint(palette.accent)
@@ -332,20 +319,32 @@ struct StreamContainerView: View {
                     .foregroundStyle(palette.metadata)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else if store.entries.isEmpty {
+        } else if displayEntries.isEmpty && store.streamLoadFailed {
+            ContentUnavailableView {
+                Label("Couldn’t load stories", systemImage: "wifi.exclamationmark")
+            } actions: {
+                Button("Retry") { Task { await store.syncAll(triggerServerRefresh: false) } }
+            }
+        } else if displayEntries.isEmpty && !store.searchQuery.isEmpty {
+            ContentUnavailableView.search(text: store.searchQuery)
+        } else if displayEntries.isEmpty && !store.entries.isEmpty {
+            ContentUnavailableView {
+                Label("Stories hidden by filters", systemImage: "line.3.horizontal.decrease.circle")
+            } actions: {
+                Button("Show YouTube Shorts") { store.preferences.hideYouTubeShorts = false }
+            }
+        } else if displayEntries.isEmpty {
             AllDoneEmptyView(
                 destination: store.currentDestination,
                 onNextUnread: { store.selectDestination($0) },
                 onShowRead: {
                     store.preferences.unreadOnly = false
-                    Task { await store.loadStream(resetSession: true) }
                 },
                 onRefresh: {
                     Task { await store.syncAll(triggerServerRefresh: true) }
                 }
             )
         } else if store.preferences.scrollMode == .pagedStack {
-            let displayEntries = store.collapsedEntries(from: store.entries)
             PagedStackFeedView(
                 entries: displayEntries,
                 viewMode: activeViewMode,
@@ -356,7 +355,6 @@ struct StreamContainerView: View {
                 onOpenArticle: { entry in store.openArticle(entry, within: displayEntries) }
             )
         } else {
-            let displayEntries = store.collapsedEntries(from: store.entries)
             SmoothFeedView(
                 entries: displayEntries,
                 viewMode: activeViewMode,
@@ -399,10 +397,6 @@ struct StreamContainerView: View {
     }
 
     private func triggerMarkAllRead() {
-        if store.preferences.confirmMarkAllRead {
-            confirmMarkAllPresented = true
-        } else {
-            store.markAllAsRead()
-        }
+        store.requestMarkAllRead()
     }
 }

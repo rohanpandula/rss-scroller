@@ -80,7 +80,13 @@ struct PagedStackFeedView: View {
                         sortOrder: store.preferences.sortOrder
                     )
                     for section in sections {
-                        let chunks = PageChunker.paginate(entries: section.entries, pageSize: perPage)
+                        let chunks = viewMode == .cards && geo.size.width < 680
+                            ? PageChunker.singleColumnCardPages(
+                                entries: section.entries, height: Double(geo.size.height) - chromeReserve,
+                                density: density, isCover: metrics.formFactor == .duoCover,
+                                hasImage: { store.heroImageURL(for: $0) != nil }
+                            )
+                            : PageChunker.paginate(entries: section.entries, pageSize: perPage)
                         if isTodayView, let firstChunk = chunks.first {
                             built.append(PagedUnit(
                                 entries: firstChunk,
@@ -227,6 +233,9 @@ struct PagedStackFeedView: View {
                 currentPage = 0
                 dragY = 0
             }
+            .onChange(of: store.searchQuery) { _, _ in currentPage = 0 }
+            .onChange(of: store.preferences.sortOrder) { _, _ in currentPage = 0 }
+            .onChange(of: store.preferences.unreadOnly) { _, _ in currentPage = 0 }
             .onChange(of: viewMode) { _, _ in
                 currentPage = 0
             }
@@ -374,14 +383,9 @@ struct PagedStackFeedView: View {
         SwipeableArticleRow(
             entry: entry,
             onTap: { onOpenArticle(entry) },
-            onShortSwipeLeft: {
-                performConfiguredSwipe(store.preferences.swipeLeftShort, entry: entry, pageItems: pageItems)
-            },
-            onLongSwipeLeft: {
-                performConfiguredSwipe(store.preferences.swipeLeftLong, entry: entry, pageItems: pageItems)
-            },
-            onSwipeRight: {
-                performConfiguredSwipe(store.preferences.swipeRight, entry: entry, pageItems: pageItems)
+            onMarkPageRead: {
+                let ids = pageItems.filter(\.isUnread).map(\.id)
+                store.setEntriesStatus(ids, status: .read, showUndo: true, label: "Marked page read")
             },
             onMarkAboveRead: {
                 markAboveAsRead(entry: entry)
@@ -400,20 +404,6 @@ struct PagedStackFeedView: View {
             }
         ) {
             ArticleRowView(entry: entry, viewMode: viewMode, density: density, hideSourceName: hideSourceName)
-        }
-    }
-
-    private func performConfiguredSwipe(_ action: SwipeActionType, entry: RSSEntry, pageItems: [RSSEntry]) {
-        switch action {
-        case .toggleRead:
-            store.toggleReadStatus(for: entry.id)
-        case .markPageRead:
-            let ids = pageItems.filter(\.isUnread).map(\.id)
-            store.setEntriesStatus(ids, status: .read, showUndo: true, label: "Marked page read")
-        case .toggleSaveForLater:
-            store.toggleBookmark(for: entry.id)
-        case .none:
-            break
         }
     }
 

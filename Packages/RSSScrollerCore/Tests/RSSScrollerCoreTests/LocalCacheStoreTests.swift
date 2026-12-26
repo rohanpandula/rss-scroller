@@ -46,3 +46,18 @@ final class LocalCacheStoreTests: XCTestCase {
         XCTAssertEqual(loadedIcon, iconData)
     }
 }
+
+extension LocalCacheStoreTests {
+    func testReplayPreservesEditsQueuedDuringRequest() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = LocalCacheStore(baseDirectory: dir)
+        let first = PendingMutation.setStatus(entryIDs: [42], status: .read)
+        let second = PendingMutation.setBookmark(entryId: 42, starred: false)
+        try await store.enqueueMutation(first)
+        try await store.enqueueMutation(second)
+        try await store.acknowledge(first)
+        let remaining = await store.loadPendingMutations()
+        XCTAssertEqual(remaining, [second])
+    }
+}

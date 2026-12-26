@@ -83,7 +83,7 @@ struct OrganizeFeedsView: View {
                                 Toggle("", isOn: Binding(
                                     get: { feed.crawler },
                                     set: { newVal in
-                                        Task { try? await store.updateFeed(id: feed.id, title: nil, categoryId: nil, crawler: newVal) }
+                                        applyChange { try await store.updateFeed(id: feed.id, title: nil, categoryId: nil, crawler: newVal) }
                                     }
                                 ))
                                 .labelsHidden()
@@ -91,7 +91,7 @@ struct OrganizeFeedsView: View {
                             }
                             .swipeActions(edge: .trailing) {
                                 Button(role: .destructive) {
-                                    Task { try? await store.deleteFeed(id: feed.id) }
+                                    applyChange { try await store.deleteFeed(id: feed.id) }
                                 } label: {
                                     Label("Delete", systemImage: "trash")
                                 }
@@ -115,7 +115,7 @@ struct OrganizeFeedsView: View {
                             .buttonStyle(.plain)
                             if store.feeds(in: category.id).isEmpty {
                                 Button("Remove") {
-                                    Task { try? await store.deleteCategory(id: category.id) }
+                                    applyChange { try await store.deleteCategory(id: category.id) }
                                 }
                                 .font(.caption)
                                 .foregroundStyle(.red)
@@ -138,6 +138,14 @@ struct OrganizeFeedsView: View {
             ) { result in
                 handleImport(result)
             }
+        }
+    }
+
+    private func applyChange(_ operation: @escaping @MainActor () async throws -> Void) {
+        statusMessage = nil
+        Task {
+            do { try await operation() }
+            catch { statusMessage = error.localizedDescription }
         }
     }
 

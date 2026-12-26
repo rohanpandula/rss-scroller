@@ -3,6 +3,18 @@ import Foundation
 import Observation
 import SwiftUI
 
+struct MarkReadRequest {
+    let destination: StreamDestination
+    let query: String
+    let cutoff: Date?
+
+    var title: String {
+        let scope = query.isEmpty ? destination.title : "these search results"
+        if let cutoff { return "Mark stories in \(scope) older than \(cutoff.formatted()) as read?" }
+        return "Mark all stories in \(scope) as read?"
+    }
+}
+
 struct UndoBannerState: Equatable, Identifiable {
     let id = UUID()
     let message: String
@@ -87,6 +99,18 @@ final class ScrollerStore {
     private let accountKey = "rss_scroller_account_v1"
     private let collapsedKey = "rss_scroller_collapsed_cats_v1"
     private let demoModeKey = "rss_scroller_demo_mode_v1"
+    private var sessionID = UUID()
+    private var streamRequestID = UUID()
+    private var syncRequestID = UUID()
+    private var bundleRequestID = UUID()
+    private var replaying = false
+    private var pendingArticleID: Int?
+    private var hasNotificationBaseline = false
+    var isIndexing = false
+    var indexMessage: String?
+    var activityError: String?
+    var streamLoadFailed = false
+    var pendingMarkRead: MarkReadRequest?
     private var activeBackend: (any FeedBackend)?
     private var undoDismissTask: Task<Void, Never>?
     private var searchDebounceTask: Task<Void, Never>?
@@ -151,10 +175,11 @@ final class ScrollerStore {
                 : .basic(username: config.username, password: secret)
             created = MinifluxClient(baseURL: baseURL, auth: auth)
         case .feedly:
-            created = FeedlyCloudClient(baseURL: baseURL, bearerToken: secret)
+            created = FeedlyCloudClient(baseURL: baseURL, bearerToken: secret, userID: config.externalUserID ?? "")
         case .inoreader:
             created = InoreaderClient(baseURL: baseURL, bearerToken: secret)
         }
+        created.restoreEntryIDs(Array(allCachedEntriesByID.values))
         activeBackend = created
         return created
     }
@@ -177,10 +202,15 @@ final class ScrollerStore {
     func bootstrap() async {
         if isDemoMode {
             loadDemoData()
+            resolvePendingArticle()
             return
         }
 
-        if let snapshot = await cacheStore.loadSnapshot() {
+        let session = sessionID
+        guard accountConfig != nil else { isShowingServerSetup = true; return }
+        let snapshot = await cacheStore.loadSnapshot()
+        guard session == sessionID else { return }
+        if let snapshot {
             categories = snapshot.categories
             feeds = snapshot.feeds
             counters = snapshot.counters
@@ -189,17 +219,17 @@ final class ScrollerStore {
             rebuildVisibleEntriesFromCache()
             await loadCachedFavicons()
         }
-        if let cachedBundle = await cacheStore.loadIntelligenceBundle() {
+        let cachedBundle = await cacheStore.loadIntelligenceBundle()
+        guard session == sessionID else { return }
+        if let cachedBundle {
             applyIntelligenceBundle(cachedBundle)
         } else {
             recomputeLocalIntelligence()
         }
-        pendingMutationCount = await cacheStore.loadPendingMutations().count
-
-        guard accountConfig != nil else {
-            isShowingServerSetup = true
-            return
-        }
+        let mutations = await cacheStore.loadPendingMutations()
+        guard session == sessionID else { return }
+        pendingMutationCount = mutations.count
+        resolvePendingArticle()
         await pullRemotePreferences()
         await syncAll(triggerServerRefresh: false)
     }
@@ -224,7 +254,26 @@ final class ScrollerStore {
         case .inoreader:
             backend = InoreaderClient(baseURL: url, bearerToken: secret)
         }
+        let session = sessionID
         let account = try await backend.verifyAccount()
+        guard session == sessionID else { throw CancellationError() }
+        let switching = accountConfig.map {
+            $0.provider != config.provider || $0.normalizedBaseURL != url || $0.userId != account.userId
+        } ?? false
+        if switching {
+            let pending = await cacheStore.loadPendingMutations()
+            guard session == sessionID else { throw CancellationError() }
+            guard pending.isEmpty && !replaying else {
+                throw MinifluxError.network("Sync pending changes before switching accounts.")
+            }
+            try await cacheStore.clearAll()
+            ImageDiskCache.shared.clear()
+        }
+        if switching || isDemoMode {
+            resetLibrary()
+        } else {
+            backend.restoreEntryIDs(Array(allCachedEntriesByID.values))
+        }
 
         var updated = config
         updated.userId = account.userId
@@ -235,9 +284,7 @@ final class ScrollerStore {
         isDemoMode = false
         UserDefaults.standard.set(false, forKey: demoModeKey)
         KeychainService.saveSecret(secret)
-        if !aiToken.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            KeychainService.saveAIToken(aiToken.trimmingCharacters(in: .whitespacesAndNewlines))
-        }
+        KeychainService.saveAIToken(aiToken.trimmingCharacters(in: .whitespacesAndNewlines))
         persistAccount()
         isShowingServerSetup = false
         errorBanner = nil
@@ -289,6 +336,7 @@ final class ScrollerStore {
     }
 
     func enterDemoMode() {
+        resetLibrary()
         isDemoMode = true
         activeBackend = nil
         UserDefaults.standard.set(true, forKey: demoModeKey)
@@ -306,6 +354,59 @@ final class ScrollerStore {
         UserDefaults.standard.set(false, forKey: demoModeKey)
         KeychainService.deleteSecret()
         KeychainService.deleteAIToken()
+        resetLibrary()
+        try? await cacheStore.clearAll()
+        ImageDiskCache.shared.clear()
+        isShowingServerSetup = true
+    }
+
+    private func resetLibrary() {
+        sessionID = UUID()
+        streamRequestID = UUID()
+        syncRequestID = UUID()
+        bundleRequestID = UUID()
+        searchDebounceTask?.cancel()
+        prefsPushTask?.cancel()
+        undoDismissTask?.cancel()
+        undoBanner = nil
+        pendingMarkRead = nil
+        activeReaderEntryID = nil
+        activeReaderEntries = []
+        pendingArticleID = nil
+        pendingAskEntryID = nil
+        pendingAskQuestion = nil
+        pendingSubscribeURL = nil
+        directBrowserURL = nil
+        deepDiveEntry = nil
+        similarFeedsTarget = nil
+        isDrawerOpen = false
+        isSearchActive = false
+        searchQuery = ""
+        currentDestination = preferences.startPage.destination
+        lastSyncDate = nil
+        aiConnected = false
+        aiLastIndexedAt = ""
+        prefsSyncStatus = "Local"
+        errorBanner = nil
+        indexMessage = nil
+        activityError = nil
+        streamLoadFailed = false
+        replaying = false
+        isIndexing = false
+        isSyncing = false
+        isLoadingStream = false
+        isFetchingFullText = false
+        pendingMutationCount = 0
+        unreadStoryUpdatesCount = 0
+        unreadWatchHitsCount = 0
+        lastKnownStoryUpdateIDs = []
+        lastKnownWatchHitIDs = []
+        hasNotificationBaseline = false
+        discussionCache = [:]
+        localCannotLinkPairs = []
+        localTriageOverrides = [:]
+        localFeedBias = [:]
+        expandedClusterIDs = []
         categories = []
         feeds = []
         counters = FeedCounters()
@@ -320,9 +421,6 @@ final class ScrollerStore {
         watchHits = []
         serverHeroImages = [:]
         sessionVisibleIDs = []
-        try? await cacheStore.clearAll()
-        ImageDiskCache.shared.clear()
-        isShowingServerSetup = true
     }
 
     // MARK: - Sync & Stream Loading
@@ -334,42 +432,55 @@ final class ScrollerStore {
             return
         }
         guard let backend = ensureBackend() else { return }
+        let request = UUID()
+        syncRequestID = request
         isSyncing = true
-        defer { isSyncing = false }
+        defer { if request == syncRequestID { isSyncing = false } }
 
         do {
             await replayPendingMutations(using: backend)
+            guard request == syncRequestID else { return }
             if triggerServerRefresh {
-                try? await backend.refreshAllFeeds()
+                try await backend.refreshAllFeeds()
             }
             async let catsTask = backend.categories()
             async let feedsTask = backend.feeds()
             async let countersTask = backend.feedCounters()
 
             let (fetchedCats, fetchedFeeds, fetchedCounters) = try await (catsTask, feedsTask, countersTask)
+            guard request == syncRequestID else { return }
             categories = fetchedCats.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
             feeds = fetchedFeeds.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
             counters = fetchedCounters
             isConnected = true
-            lastSyncDate = Date()
-            errorBanner = nil
+            errorBanner = pendingMutationCount > 0 ? "Changes pending. Refresh to retry." : nil
 
-            await loadStream(destination: currentDestination, resetSession: true)
+            guard await loadStream(destination: currentDestination, resetSession: true),
+                  request == syncRequestID else { return }
+            lastSyncDate = Date()
             await persistSnapshot()
-            Task { await fetchMissingFavicons(using: backend) }
             Task {
+                guard request == syncRequestID else { return }
+                await fetchMissingFavicons(using: backend)
+            }
+            Task {
+                guard request == syncRequestID else { return }
                 if let ai = makeAIClient(), accountConfig?.provider != .miniflux {
                     try? await ai.ingest(entries: entries, provider: accountConfig?.provider ?? .feedly)
                 }
                 await refreshIntelligenceBundle()
             }
         } catch let err as MinifluxError {
+            guard request == syncRequestID else { return }
+            streamLoadFailed = true
             isConnected = false
             errorBanner = err.localizedDescription
             if case .unauthorized = err {
                 isShowingServerSetup = true
             }
         } catch {
+            guard request == syncRequestID else { return }
+            streamLoadFailed = true
             isConnected = false
             errorBanner = error.localizedDescription
         }
@@ -381,15 +492,20 @@ final class ScrollerStore {
             recomputeLocalIntelligence()
             return
         }
+        let request = UUID()
+        bundleRequestID = request
         do {
             let bundle = try await ai.fetchBundle()
+            guard request == bundleRequestID else { return }
+            let shouldNotify = notifyNew && hasNotificationBaseline
             let prevStoryIDs = lastKnownStoryUpdateIDs
             let prevWatchIDs = lastKnownWatchHitIDs
             applyIntelligenceBundle(bundle)
             aiConnected = true
             try? await cacheStore.saveIntelligenceBundle(bundle)
 
-            if notifyNew && !prevStoryIDs.isEmpty {
+            guard request == bundleRequestID else { return }
+            if shouldNotify {
                 for story in bundle.followedStories {
                     for u in story.updates where !u.isRead && !prevStoryIDs.contains(u.id) {
                         NotificationService.postLocalNotification(
@@ -400,7 +516,7 @@ final class ScrollerStore {
                     }
                 }
             }
-            if notifyNew && !prevWatchIDs.isEmpty {
+            if shouldNotify {
                 for h in bundle.watchHits where !h.isRead && !prevWatchIDs.contains(h.id) {
                     NotificationService.postLocalNotification(
                         id: "watch-\(h.id)",
@@ -410,6 +526,7 @@ final class ScrollerStore {
                 }
             }
         } catch {
+            guard request == bundleRequestID else { return }
             aiConnected = false
             if clusters.isEmpty || triageScores.isEmpty {
                 recomputeLocalIntelligence()
@@ -418,12 +535,21 @@ final class ScrollerStore {
     }
 
     func triggerAISyncNow() async {
-        guard let ai = makeAIClient() else { return }
-        if accountConfig?.provider != .miniflux {
-            try? await ai.ingest(entries: entries, provider: accountConfig?.provider ?? .feedly)
+        guard !isIndexing, let ai = makeAIClient(), let provider = accountConfig?.provider else { return }
+        let session = sessionID
+        isIndexing = true
+        indexMessage = nil
+        defer { if session == sessionID { isIndexing = false } }
+        do {
+            if provider != .miniflux { try await ai.ingest(entries: entries, provider: provider) }
+            try await ai.syncNow()
+            guard session == sessionID else { return }
+            await refreshIntelligenceBundle()
+            guard session == sessionID else { return }
+            indexMessage = aiConnected ? "Index updated." : "Indexing finished. Could not reload results."
+        } catch {
+            if session == sessionID { indexMessage = error.localizedDescription }
         }
-        try? await ai.syncNow()
-        await refreshIntelligenceBundle()
     }
 
     private func applyIntelligenceBundle(_ bundle: IntelligenceBundle) {
@@ -444,6 +570,7 @@ final class ScrollerStore {
         serverHeroImages = heroMap
         aiLastIndexedAt = bundle.lastIndexedAt
 
+        hasNotificationBaseline = true
         lastKnownStoryUpdateIDs = Set(bundle.followedStories.flatMap { $0.updates.map(\.id) })
         lastKnownWatchHitIDs = Set(bundle.watchHits.map(\.id))
 
@@ -537,7 +664,7 @@ final class ScrollerStore {
         var filtered = list
         if preferences.hideYouTubeShorts {
             filtered = filtered.filter { entry in
-                if entry.url.lowercased().contains("/shorts/") { return false }
+                if entry.isYouTubeVideo, URL(string: entry.url)?.path.lowercased().hasPrefix("/shorts/") == true { return false }
                 if let vid = entry.youtubeVideoID, youtubeSummaries[vid]?.isShort == true { return false }
                 return true
             }
@@ -568,8 +695,10 @@ final class ScrollerStore {
         localCannotLinkPairs.insert(LocalIntelligenceEngine.pairIdentifier(articleId, other))
         Haptics.subtleSelection()
         if let ai = makeAIClient() {
+            let session = sessionID
             Task {
                 if let updated = try? await ai.submitDedupeFeedback(articleId: articleId, otherArticleId: other, action: "split") {
+                    guard session == sessionID else { return }
                     clusters = updated
                     await refreshIntelligenceBundle(notifyNew: false)
                 }
@@ -647,6 +776,7 @@ final class ScrollerStore {
         }
 
         if let ai = makeAIClient() {
+            let session = sessionID
             Task {
                 if let updated = try? await ai.submitTriageFeedback(
                     articleId: entryId,
@@ -655,6 +785,7 @@ final class ScrollerStore {
                     value: value,
                     overrideBucket: overrideBucket
                 ) {
+                    guard session == sessionID else { return }
                     triageScores = Dictionary(uniqueKeysWithValues: updated.map { ($0.articleId, $0) })
                 }
             }
@@ -666,13 +797,20 @@ final class ScrollerStore {
     // MARK: - Feature 3: Story Following
 
     func followStory(from entry: RSSEntry, trackWeb: Bool = true) async throws {
-        await NotificationService.requestAuthorizationIfNeeded()
+        guard isDemoMode || hasAIConnection else {
+            throw MinifluxError.network("Connect an intelligence server in Settings first.")
+        }
+        let session = sessionID
+        if !isDemoMode { await NotificationService.requestAuthorizationIfNeeded() }
+        guard session == sessionID else { throw CancellationError() }
         if let ai = makeAIClient() {
             let story = try await ai.followStory(articleId: entry.id, trackWeb: trackWeb)
+            guard session == sessionID else { throw CancellationError() }
             followedStories.insert(story, at: 0)
             Haptics.markAllSuccess()
             return
         }
+        guard isDemoMode else { throw MinifluxError.unauthorized }
         let demo = FollowedStory(
             id: Int.random(in: 1000...9999),
             title: String(entry.title.prefix(56)),
@@ -685,29 +823,51 @@ final class ScrollerStore {
         Haptics.markAllSuccess()
     }
 
-    func unfollowStory(id: Int) async {
-        followedStories.removeAll { $0.id == id }
-        if let ai = makeAIClient() {
-            try? await ai.unfollowStory(id: id)
+    private func performActivity(_ operation: (IntelligenceClient) async throws -> Void) async -> Bool {
+        activityError = nil
+        guard let ai = makeAIClient() else {
+            if !isDemoMode { activityError = "Connect an intelligence server in Settings first." }
+            return isDemoMode
+        }
+        let session = sessionID
+        do {
+            try await operation(ai)
+            return session == sessionID
+        } catch {
+            if session == sessionID { activityError = error.localizedDescription }
+            return false
         }
     }
 
+    func unfollowStory(id: Int) async {
+        guard await performActivity({ try await $0.unfollowStory(id: id) }) else { return }
+        followedStories.removeAll { $0.id == id }
+        unreadStoryUpdatesCount = followedStories.reduce(0) { $0 + $1.unreadCount }
+    }
+
     func checkFollowedStoriesNow() async {
-        guard let ai = makeAIClient() else { return }
-        if let (newUpdates, stories) = try? await ai.checkStoriesNow() {
+        let session = sessionID
+        _ = await performActivity { ai in
+            let (newUpdates, stories) = try await ai.checkStoriesNow()
+            guard session == sessionID else { return }
             followedStories = stories
             unreadStoryUpdatesCount = stories.reduce(0) { $0 + $1.unreadCount }
-            for u in newUpdates {
+            for u in newUpdates where !lastKnownStoryUpdateIDs.contains(u.id) {
                 NotificationService.postLocalNotification(id: "story-\(u.id)", title: "Story update", body: u.summaryOneLine)
             }
+            lastKnownStoryUpdateIDs = Set(stories.flatMap { $0.updates.map(\.id) })
         }
     }
 
     func markStoryUpdateFeedback(updateId: Int, notMaterial: Bool) async {
-        if let ai = makeAIClient() {
-            try? await ai.sendStoryUpdateFeedback(updateId: updateId, notMaterial: notMaterial)
-            await refreshIntelligenceBundle(notifyNew: false)
+        guard await performActivity({ try await $0.sendStoryUpdateFeedback(updateId: updateId, notMaterial: notMaterial) }) else { return }
+        for index in followedStories.indices {
+            guard let item = followedStories[index].updates.firstIndex(where: { $0.id == updateId }) else { continue }
+            if notMaterial { followedStories[index].updates.remove(at: item) }
+            else { followedStories[index].updates[item].isRead = true }
+            followedStories[index].unreadCount = followedStories[index].updates.filter { !$0.isRead }.count
         }
+        unreadStoryUpdatesCount = followedStories.reduce(0) { $0 + $1.unreadCount }
     }
 
     // MARK: - Feature 4: Ask the Article / Video
@@ -769,7 +929,9 @@ final class ScrollerStore {
             return cached
         }
         guard let ai = makeAIClient() else { return youtubeSummaries[vid] }
+        let session = sessionID
         if let fetched = try? await ai.youtubeDetail(videoId: vid, title: entry.title, channelTitle: entry.sourceTitle) {
+            guard session == sessionID else { return nil }
             youtubeSummaries[vid] = fetched
             return fetched
         }
@@ -779,12 +941,14 @@ final class ScrollerStore {
     // MARK: - Discussions (Hacker News & Reddit Comments-First)
 
     func loadDiscussion(for target: DiscussionTarget, entry: RSSEntry) async -> DiscussionThread {
+        let session = sessionID
         let key = "\(target.kind.rawValue)-\(target.itemID)"
         if let cached = discussionCache[key], (!cached.comments.isEmpty || cached.fallbackWeb) {
             return cached
         }
         if let ai = makeAIClient(),
            let fetched = try? await ai.fetchDiscussion(url: entry.url, commentsURL: target.commentsURL.absoluteString) {
+            guard session == sessionID else { return fetched }
             if fetched.kind == .reddit || !fetched.comments.isEmpty {
                 discussionCache[key] = fetched
             }
@@ -792,6 +956,7 @@ final class ScrollerStore {
         }
         if target.kind == .hackernews,
            let direct = try? await IntelligenceClient.fetchHNDiscussionDirect(itemID: target.itemID) {
+            guard session == sessionID else { return direct }
             discussionCache[key] = direct
             return direct
         }
@@ -808,13 +973,20 @@ final class ScrollerStore {
     // MARK: - Feature 7: Watch Queries
 
     func createWatchQuery(text: String, sensitivity: WatchSensitivity, includeWeb: Bool) async throws {
-        await NotificationService.requestAuthorizationIfNeeded()
+        guard isDemoMode || hasAIConnection else {
+            throw MinifluxError.network("Connect an intelligence server in Settings first.")
+        }
+        let session = sessionID
+        if !isDemoMode { await NotificationService.requestAuthorizationIfNeeded() }
+        guard session == sessionID else { throw CancellationError() }
         if let ai = makeAIClient() {
             let q = try await ai.createWatchQuery(text: text, sensitivity: sensitivity, includeWeb: includeWeb)
+            guard session == sessionID else { throw CancellationError() }
             watchQueries.insert(q, at: 0)
             Task { await evaluateWatchQueriesNow() }
             return
         }
+        guard isDemoMode else { throw MinifluxError.unauthorized }
         watchQueries.insert(
             WatchQuery(id: Int.random(in: 1000...9999), queryText: text, sensitivity: sensitivity, includeWeb: includeWeb),
             at: 0
@@ -822,50 +994,74 @@ final class ScrollerStore {
     }
 
     func updateWatchQuery(id: Int, sensitivity: WatchSensitivity? = nil, includeWeb: Bool? = nil, muted: Bool? = nil) async {
-        if let idx = watchQueries.firstIndex(where: { $0.id == id }) {
-            if let sensitivity { watchQueries[idx].sensitivity = sensitivity }
-            if let includeWeb { watchQueries[idx].includeWeb = includeWeb }
-            if let muted { watchQueries[idx].muted = muted }
-        }
-        if let ai = makeAIClient() {
-            try? await ai.updateWatchQuery(id: id, sensitivity: sensitivity, includeWeb: includeWeb, muted: muted)
-        }
+        guard await performActivity({
+            try await $0.updateWatchQuery(id: id, sensitivity: sensitivity, includeWeb: includeWeb, muted: muted)
+        }), let idx = watchQueries.firstIndex(where: { $0.id == id }) else { return }
+        if let sensitivity { watchQueries[idx].sensitivity = sensitivity }
+        if let includeWeb { watchQueries[idx].includeWeb = includeWeb }
+        if let muted { watchQueries[idx].muted = muted }
     }
 
     func deleteWatchQuery(id: Int) async {
+        guard await performActivity({ try await $0.deleteWatchQuery(id: id) }) else { return }
         watchQueries.removeAll { $0.id == id }
         watchHits.removeAll { $0.queryId == id }
-        if let ai = makeAIClient() {
-            try? await ai.deleteWatchQuery(id: id)
+        updateWatchCounts()
+    }
+
+    private func updateWatchCounts() {
+        let grouped = Dictionary(grouping: watchHits, by: \.queryId)
+        unreadWatchHitsCount = watchHits.filter { !$0.isRead }.count
+        for index in watchQueries.indices {
+            let hits = grouped[watchQueries[index].id] ?? []
+            watchQueries[index].hitCount = hits.count
+            watchQueries[index].unreadCount = hits.filter { !$0.isRead }.count
         }
     }
 
     func evaluateWatchQueriesNow() async {
-        guard let ai = makeAIClient() else { return }
-        if let (newHits, allHits) = try? await ai.evaluateWatchQueriesNow() {
+        let session = sessionID
+        _ = await performActivity { ai in
+            let (newHits, allHits) = try await ai.evaluateWatchQueriesNow()
+            guard session == sessionID else { return }
             watchHits = allHits
-            unreadWatchHitsCount = allHits.filter { !$0.isRead }.count
-            for h in newHits {
+            updateWatchCounts()
+            for h in newHits where !lastKnownWatchHitIDs.contains(h.id) {
                 NotificationService.postLocalNotification(id: "watch-\(h.id)", title: h.articleTitle, body: h.reasonOneLine)
             }
+            lastKnownWatchHitIDs = Set(allHits.map(\.id))
         }
     }
 
     func sendWatchHitFeedback(hitId: Int, good: Bool) async {
+        guard await performActivity({ try await $0.sendWatchHitFeedback(hitId: hitId, good: good) }) else { return }
         if !good { watchHits.removeAll { $0.id == hitId } }
-        if let ai = makeAIClient() {
-            try? await ai.sendWatchHitFeedback(hitId: hitId, good: good)
-            await refreshIntelligenceBundle(notifyNew: false)
+        else if let idx = watchHits.firstIndex(where: { $0.id == hitId }) {
+            watchHits[idx].isRead = true
+            watchHits[idx].feedback = "good"
         }
+        updateWatchCounts()
     }
 
     // MARK: - Stream Loading
 
+    func toggleSearch() {
+        isSearchActive.toggle()
+        if !isSearchActive {
+            searchQuery = ""
+            scheduleSearchReload()
+        }
+    }
+
     func selectDestination(_ destination: StreamDestination) {
+        searchDebounceTask?.cancel()
+        streamRequestID = UUID()
+        pendingMarkRead = nil
         currentDestination = destination
         searchQuery = ""
         isSearchActive = false
         isDrawerOpen = false
+        rebuildVisibleEntriesFromCache()
         Task {
             await loadStream(destination: destination, resetSession: true)
         }
@@ -873,6 +1069,7 @@ final class ScrollerStore {
 
     func scheduleSearchReload() {
         searchDebounceTask?.cancel()
+        rebuildVisibleEntriesFromCache()
         searchDebounceTask = Task {
             try? await Task.sleep(for: .milliseconds(260))
             guard !Task.isCancelled else { return }
@@ -880,24 +1077,35 @@ final class ScrollerStore {
         }
     }
 
-    func loadStream(destination: StreamDestination? = nil, resetSession: Bool = true) async {
+    @discardableResult
+    func loadStream(destination: StreamDestination? = nil, resetSession: Bool = true) async -> Bool {
         let target = destination ?? currentDestination
+        guard target == currentDestination, !Task.isCancelled else { return false }
+        let query = searchQuery
+        let request = UUID()
+        streamRequestID = request
+        streamLoadFailed = false
+        isLoadingStream = false
         if isDemoMode {
             rebuildVisibleEntriesFromCache(destination: target, resetSession: resetSession)
-            return
+            return true
         }
         guard let backend = ensureBackend() else {
             rebuildVisibleEntriesFromCache(destination: target, resetSession: resetSession)
-            return
+            streamLoadFailed = true
+            return false
         }
 
         isLoadingStream = true
-        defer { isLoadingStream = false }
+        defer { if request == streamRequestID { isLoadingStream = false } }
 
         let statusFilter: EntryStatus? = target == .readLater ? nil : (preferences.unreadOnly ? .unread : nil)
         let publishedAfter: Date? = target == .today ? Date().addingTimeInterval(-36 * 3600) : nil
 
         do {
+            let original = allCachedEntriesByID
+            let pending = await cacheStore.loadPendingMutations()
+            guard request == streamRequestID, query == searchQuery, !Task.isCancelled else { return false }
             let response = try await backend.entries(
                 destination: target,
                 status: statusFilter,
@@ -909,18 +1117,33 @@ final class ScrollerStore {
                 publishedAfter: publishedAfter,
                 publishedBefore: nil
             )
-            entries = sortedEntries(response.entries)
-            for entry in response.entries {
+            guard request == streamRequestID, query == searchQuery, !Task.isCancelled else { return false }
+            let protected = Set(pending.flatMap(\.entryIDs))
+            let merged = response.entries.compactMap { incoming -> RSSEntry? in
+                guard let local = allCachedEntriesByID[incoming.id] else { return incoming }
+                var result = incoming
+                if protected.contains(local.id) || original[local.id]?.status != local.status { result.status = local.status }
+                if protected.contains(local.id) || original[local.id]?.starred != local.starred { result.starred = local.starred }
+                if original[local.id]?.content != local.content { result.content = local.content }
+                return target == .readLater && !result.starred ? nil : result
+            }
+            entries = sortedEntries(merged)
+            for entry in entries {
                 allCachedEntriesByID[entry.id] = entry
             }
             if resetSession {
                 sessionVisibleIDs = Set(entries.map(\.id))
             }
             isConnected = true
+            resolvePendingArticle()
             await persistSnapshot()
+            return true
         } catch {
+            guard request == streamRequestID, query == searchQuery, !Task.isCancelled else { return false }
             isConnected = false
+            streamLoadFailed = true
             rebuildVisibleEntriesFromCache(destination: target, resetSession: resetSession)
+            return false
         }
     }
 
@@ -1010,14 +1233,22 @@ final class ScrollerStore {
         }
 
         let affectedIDs = Array(previousStatuses.keys)
-        Task {
-            await persistSnapshot()
-            await syncMutation(.setStatus(entryIDs: affectedIDs, status: status))
+        queueMutation(.setStatus(entryIDs: affectedIDs, status: status))
+    }
+
+    func requestMarkAllRead(olderThan: Date? = nil) {
+        let request = MarkReadRequest(destination: currentDestination, query: searchQuery, cutoff: olderThan)
+        if preferences.confirmMarkAllRead {
+            pendingMarkRead = request
+        } else {
+            markAllAsRead(request)
         }
     }
 
-    func markAllAsRead(olderThan: Date? = nil) {
-        let target = currentDestination
+    func markAllAsRead(_ request: MarkReadRequest) {
+        guard request.destination == currentDestination, request.query == searchQuery else { return }
+        let target = request.destination
+        let olderThan = request.cutoff
         let matching = entries.filter { entry in
             guard entry.isUnread else { return false }
             if let olderThan { return entry.publishedAt < olderThan }
@@ -1030,13 +1261,19 @@ final class ScrollerStore {
         }
         Haptics.markAllSuccess()
 
-        if !isDemoMode, let backend = ensureBackend(), let userId = accountConfig?.userId, target != .readLater {
-            Task {
-                try? await backend.markAllAsRead(destination: target, userId: userId, olderThan: olderThan)
-                if let refreshed = try? await backend.feedCounters() {
-                    counters = refreshed
-                }
+        // Today and searches are filters on a larger provider stream. Only send their explicit IDs.
+        guard target != .readLater, target != .today, request.query.isEmpty,
+              let backend = ensureBackend(), let userId = accountConfig?.userId else { return }
+        let session = sessionID
+        Task {
+            do {
+                try await backend.markAllAsRead(destination: target, userId: userId, olderThan: olderThan)
+                let refreshed = try await backend.feedCounters()
+                guard session == sessionID else { return }
+                counters = refreshed
                 await persistSnapshot()
+            } catch {
+                if session == sessionID { errorBanner = "Could not mark the full feed read. Refresh to retry." }
             }
         }
     }
@@ -1053,16 +1290,17 @@ final class ScrollerStore {
             recordBehavior(entryId: entryID, eventType: .save)
         }
 
-        Task {
-            await persistSnapshot()
-            await syncMutation(.toggleBookmark(entryId: entryID))
+        if !updated.starred && currentDestination == .readLater {
+            entries.removeAll { $0.id == entryID }
         }
+        queueMutation(.setBookmark(entryId: entryID, starred: updated.starred))
     }
 
     func fetchFullContent(for entryID: Int) async -> String? {
         if isDemoMode { return allCachedEntriesByID[entryID]?.content }
+        let session = sessionID
         isFetchingFullText = true
-        defer { isFetchingFullText = false }
+        defer { if session == sessionID { isFetchingFullText = false } }
 
         var extracted: String?
         if let backend = ensureBackend() {
@@ -1075,6 +1313,7 @@ final class ScrollerStore {
             }
         }
 
+        guard session == sessionID else { return nil }
         if (extracted?.count ?? 0) < 400, let ai = makeAIClient() {
             if let serverText = try? await ai.fetchExtractedFullText(entryId: entryID),
                serverText.count > (extracted?.count ?? 0) {
@@ -1082,6 +1321,7 @@ final class ScrollerStore {
             }
         }
 
+        guard session == sessionID else { return nil }
         guard let finalText = extracted, !finalText.isEmpty else {
             errorBanner = "Could not extract full article text."
             return nil
@@ -1108,14 +1348,12 @@ final class ScrollerStore {
             entry.status = prev
             allCachedEntriesByID[id] = entry
             if let idx = entries.firstIndex(where: { $0.id == id }) { entries[idx].status = prev }
+            if let idx = activeReaderEntries.firstIndex(where: { $0.id == id }) { activeReaderEntries[idx].status = prev }
             if prev == .unread { restoredUnread.append(id) }
         }
         Haptics.subtleSelection()
-        Task {
-            await persistSnapshot()
-            if !restoredUnread.isEmpty {
-                await syncMutation(.setStatus(entryIDs: restoredUnread, status: .unread))
-            }
+        if !restoredUnread.isEmpty {
+            queueMutation(.setStatus(entryIDs: restoredUnread, status: .unread))
         }
     }
 
@@ -1138,50 +1376,52 @@ final class ScrollerStore {
         }
     }
 
-    private func syncMutation(_ mutation: PendingMutation) async {
-        guard !isDemoMode else { return }
-        guard let backend = ensureBackend() else {
-            try? await cacheStore.enqueueMutation(mutation)
-            pendingMutationCount = await cacheStore.loadPendingMutations().count
-            return
-        }
-        do {
-            switch mutation {
-            case .setStatus(let ids, let status):
-                try await backend.updateEntriesStatus(ids: ids, status: status)
-            case .toggleBookmark(let entryId):
-                try await backend.toggleBookmark(entryId: entryId)
+    private func queueMutation(_ mutation: PendingMutation) {
+        guard !isDemoMode, accountConfig != nil else { return }
+        let session = sessionID
+        Task {
+            guard session == sessionID else { return }
+            do {
+                try await cacheStore.enqueueMutation(mutation)
+                guard session == sessionID else { return }
+                pendingMutationCount += 1
+                await persistSnapshot()
+                guard session == sessionID, let backend = ensureBackend() else { return }
+                await replayPendingMutations(using: backend)
+            } catch {
+                if session == sessionID { errorBanner = error.localizedDescription }
             }
-            isConnected = true
-        } catch {
-            isConnected = false
-            try? await cacheStore.enqueueMutation(mutation)
-            pendingMutationCount = await cacheStore.loadPendingMutations().count
         }
     }
 
     private func replayPendingMutations(using backend: any FeedBackend) async {
-        let queue = await cacheStore.loadPendingMutations()
-        guard !queue.isEmpty else {
-            pendingMutationCount = 0
-            return
-        }
-        var remaining: [PendingMutation] = []
-        for (idx, mutation) in queue.enumerated() {
+        guard !replaying else { return }
+        let session = sessionID
+        replaying = true
+        defer { if session == sessionID { replaying = false } }
+        while session == sessionID {
+            let queue = await cacheStore.loadPendingMutations()
+            guard session == sessionID else { return }
+            pendingMutationCount = queue.count
+            guard let mutation = queue.first else { return }
             do {
                 switch mutation {
                 case .setStatus(let ids, let status):
                     try await backend.updateEntriesStatus(ids: ids, status: status)
                 case .toggleBookmark(let entryId):
                     try await backend.toggleBookmark(entryId: entryId)
+                case .setBookmark(let entryId, let starred):
+                    try await backend.setBookmark(entryId: entryId, starred: starred)
                 }
+                guard session == sessionID else { return }
+                try await cacheStore.acknowledge(mutation)
             } catch {
-                remaining = Array(queue[idx...])
-                break
+                guard session == sessionID else { return }
+                isConnected = false
+                errorBanner = "Changes pending. Refresh to retry."
+                return
             }
         }
-        try? await cacheStore.replacePendingMutations(remaining)
-        pendingMutationCount = remaining.count
     }
 
     // MARK: - Navigation Helpers
@@ -1198,6 +1438,12 @@ final class ScrollerStore {
         activeReaderEntries = list
         activeReaderEntryID = entry.id
         if entry.isUnread { setEntriesStatus([entry.id], status: .read) }
+    }
+
+    private func resolvePendingArticle() {
+        guard let id = pendingArticleID, allCachedEntriesByID[id] != nil else { return }
+        pendingArticleID = nil
+        openArticleByID(id)
     }
 
     func openArticleByID(_ id: Int) {
@@ -1222,13 +1468,8 @@ final class ScrollerStore {
         }
         guard scheme == "rssscroller" else { return }
         let action = (url.host ?? "").lowercased()
-        let comps = URLComponents(url: url, resolvingAgainstBaseURL: false)
-        let params = Dictionary(
-            uniqueKeysWithValues: (comps?.queryItems ?? []).compactMap { item -> (String, String)? in
-                guard let v = item.value else { return nil }
-                return (item.name, v)
-            }
-        )
+        guard let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let params = AppLinkQuery.parameters(in: comps) else { return }
         switch action {
         case "pair":
             handlePairingURL(raw)
@@ -1238,7 +1479,8 @@ final class ScrollerStore {
             }
         case "article":
             if let rawID = params["entry_id"], let id = Int(rawID) {
-                openArticleByID(id)
+                pendingArticleID = id
+                resolvePendingArticle()
             }
         case "story":
             isShowingFollowing = true
@@ -1372,21 +1614,36 @@ final class ScrollerStore {
     }
 
     func deleteCategory(id: Int) async throws {
-        guard let miniflux = ensureBackend() as? MinifluxClient else { return }
+        guard let miniflux = ensureBackend() as? MinifluxClient else {
+            throw MinifluxError.network("This change requires a Miniflux account.")
+        }
         try await miniflux.deleteCategory(id: id)
         if currentDestination.categoryId == id { currentDestination = .all }
         await syncAll(triggerServerRefresh: false)
     }
 
     func updateFeed(id: Int, title: String?, categoryId: Int?, crawler: Bool?) async throws {
-        guard let miniflux = ensureBackend() as? MinifluxClient else { return }
+        guard let miniflux = ensureBackend() as? MinifluxClient else {
+            throw MinifluxError.network("This change requires a Miniflux account.")
+        }
         _ = try await miniflux.updateFeed(id: id, title: title, categoryId: categoryId, crawler: crawler)
         await syncAll(triggerServerRefresh: false)
     }
 
     func deleteFeed(id: Int) async throws {
-        guard let backend = ensureBackend() else { return }
+        guard let backend = ensureBackend() else { throw MinifluxError.network("Connect an account first.") }
+        let session = sessionID
         try await backend.deleteFeed(id: id)
+        guard session == sessionID else { return }
+        allCachedEntriesByID = allCachedEntriesByID.filter { $0.value.feedId != id }
+        entries.removeAll { $0.feedId == id }
+        activeReaderEntries.removeAll { $0.feedId == id }
+        if let selected = activeReaderEntryID, allCachedEntriesByID[selected] == nil { activeReaderEntryID = nil }
+        feeds.removeAll { $0.id == id }
+        counters.reads[id] = nil
+        counters.unreads[id] = nil
+        favicons[id] = nil
+        await persistSnapshot()
         if currentDestination.feedId == id { currentDestination = .all }
         await syncAll(triggerServerRefresh: false)
     }
@@ -1416,8 +1673,10 @@ final class ScrollerStore {
             guard !Task.isCancelled, let ai = makeAIClient() else { return }
             do {
                 try await ai.savePreferences(preferences)
+                guard !Task.isCancelled else { return }
                 prefsSyncStatus = "Synced"
             } catch {
+                guard !Task.isCancelled else { return }
                 prefsSyncStatus = "Local (offline)"
             }
         }
@@ -1426,7 +1685,11 @@ final class ScrollerStore {
     private func pullRemotePreferences() async {
         guard let ai = makeAIClient() else { return }
         do {
-            if let remote = try await ai.fetchPreferences() {
+            let original = preferences
+            let session = sessionID
+            let remote = try await ai.fetchPreferences()
+            guard session == sessionID, preferences == original else { return }
+            if let remote {
                 isApplyingRemotePrefs = true
                 preferences = remote
                 isApplyingRemotePrefs = false
@@ -1449,24 +1712,33 @@ final class ScrollerStore {
     }
 
     private func persistSnapshot() async {
+        guard !isDemoMode, accountConfig != nil else { return }
+        let session = sessionID
+        let pending = await cacheStore.loadPendingMutations()
+        guard session == sessionID else { return }
         let sorted = allCachedEntriesByID.values.sorted { $0.publishedAt > $1.publishedAt }
-        let kept = Dictionary(uniqueKeysWithValues: sorted.prefix(350).map { ($0.id, $0) })
+        var kept = Dictionary(uniqueKeysWithValues: sorted.prefix(350).map { ($0.id, $0) })
+        for id in pending.flatMap(\.entryIDs) { kept[id] = allCachedEntriesByID[id] }
         try? await cacheStore.saveSnapshot(
             CachedSnapshot(categories: categories, feeds: feeds, counters: counters, entriesByID: kept, lastSyncedAt: lastSyncDate)
         )
     }
 
     private func loadCachedFavicons() async {
+        let session = sessionID
         for feed in feeds where favicons[feed.id] == nil {
             if let data = await cacheStore.loadFavicon(feedId: feed.id), let image = PlatformImage(data: data) {
+                guard session == sessionID else { return }
                 favicons[feed.id] = image
             }
         }
     }
 
     private func fetchMissingFavicons(using backend: any FeedBackend) async {
+        let session = sessionID
         for feed in feeds where favicons[feed.id] == nil && feed.iconId != nil {
             if let data = try? await backend.feedIconData(feedId: feed.id), let image = PlatformImage(data: data) {
+                guard session == sessionID else { return }
                 favicons[feed.id] = image
                 try? await cacheStore.saveFavicon(data, feedId: feed.id)
             }

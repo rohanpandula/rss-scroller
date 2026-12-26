@@ -70,8 +70,14 @@ def _article_quality_score(a: dict[str, Any]) -> float:
 
 
 class UnionFind:
-    def __init__(self, items: list[int]) -> None:
+    def __init__(self, items: list[int], cannot_link: set[tuple[int, int]]) -> None:
         self.parent = {x: x for x in items}
+        self.members = {x: {x} for x in items}
+        self.blocked = {x: set() for x in items}
+        for a, b in cannot_link:
+            if a in self.parent and b in self.parent:
+                self.blocked[a].add(b)
+                self.blocked[b].add(a)
 
     def find(self, x: int) -> int:
         while self.parent[x] != x:
@@ -81,8 +87,10 @@ class UnionFind:
 
     def union(self, a: int, b: int) -> None:
         ra, rb = self.find(a), self.find(b)
-        if ra != rb:
+        if ra != rb and self.blocked[ra].isdisjoint(self.members[rb]):
             self.parent[rb] = ra
+            self.members[ra].update(self.members.pop(rb))
+            self.blocked[ra].update(self.blocked.pop(rb))
 
 
 async def compute_clusters(
@@ -103,7 +111,7 @@ async def compute_clusters(
     cannot_link, must_link = store.get_constraints()
     divergence_cache = store.get_existing_divergence_cache()
 
-    uf = UnionFind(ids)
+    uf = UnionFind(ids, cannot_link)
     ts = {int(a["id"]): _parse_ts(str(a["published_at"])) for a in articles}
     toks = {int(a["id"]): title_tokens(str(a["title"])) for a in articles}
     ents = {int(a["id"]): entity_tokens(str(a["title"])) for a in articles}

@@ -315,7 +315,13 @@ public struct IntelligenceClient: Sendable {
     }
 
     public func refreshXFeed() async throws {
-        _ = try await sendRaw(path: "/api/v1/x/refresh", method: "POST")
+        struct Result: Decodable {
+            let skipped: String?
+            let fetched: Int?
+        }
+        let result: Result = try await sendJSON(path: "/api/v1/x/refresh", method: "POST")
+        if result.skipped != nil { throw MinifluxError.network("X refresh skipped. Check the server configuration.") }
+        if result.fetched == 0 { throw MinifluxError.network("No posts fetched. The cached X feed is unchanged.") }
     }
 
     // Discussions (Hacker News & Reddit)

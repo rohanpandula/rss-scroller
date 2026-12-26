@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+from urllib.parse import parse_qs, urlsplit
 from typing import Any
 
 import httpx
@@ -11,19 +12,32 @@ from .storage import IntelligenceStore
 
 logger = logging.getLogger("rss-scroller-ai.youtube")
 
-VIDEO_ID_RE = re.compile(r"(?:v=|youtu\.be/|/embed/|/shorts/|/live/)([A-Za-z0-9_-]{11})")
 CHANNEL_ID_RE = re.compile(r"(UC[A-Za-z0-9_-]{22})")
 
 
 def extract_video_id(url: str) -> str | None:
     if not url:
         return None
-    m = VIDEO_ID_RE.search(url)
-    return m.group(1) if m else None
+    try:
+        parts = urlsplit(url if "://" in url else "https://" + url.lstrip("/"))
+    except ValueError:
+        return None
+    host = parts.hostname or ""
+    path = parts.path.strip("/").split("/")
+    if host in {"youtu.be", "www.youtu.be"}:
+        vid = path[0]
+    elif host == "youtube.com" or host.endswith(".youtube.com"):
+        if len(path) == 2 and path[0] in {"embed", "shorts", "live"}:
+            vid = path[1]
+        else:
+            vid = parse_qs(parts.query).get("v", [""])[0]
+    else:
+        return None
+    return vid if re.fullmatch(r"[A-Za-z0-9_-]{11}", vid) else None
 
 
 def is_youtube_short_url(url: str) -> bool:
-    return "/shorts/" in (url or "").lower()
+    return extract_video_id(url) is not None and "/shorts/" in urlsplit(url).path.lower()
 
 
 def parse_json3_captions(data: dict[str, Any]) -> list[dict[str, Any]]:

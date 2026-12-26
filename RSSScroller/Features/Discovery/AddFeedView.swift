@@ -97,7 +97,7 @@ struct AddFeedView: View {
     @ViewBuilder
     private var urlOrYouTubeSections: some View {
         Section("Website, RSS, or YouTube") {
-            TextField("", text: $inputURL, prompt: Text("https://example.com or @MKBHD"))
+            TextField("Website or channel", text: $inputURL, prompt: Text("https://example.com or @MKBHD"))
                 .labelsHidden()
                 .urlTextInputBehavior()
                 .autocorrectionDisabled()
@@ -115,7 +115,7 @@ struct AddFeedView: View {
         }
 
         if !discovered.isEmpty {
-            Section("Found Feeds") {
+            Section(discovered.first?.type == "Direct URL" ? "Confirm URL with Provider" : "Found Feeds") {
                 ForEach(discovered) { feed in
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {

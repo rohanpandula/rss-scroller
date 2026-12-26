@@ -441,3 +441,70 @@ def test_og_image_extraction_storage_preserve_and_x_media():
     posts = _normalize_tweets(payload, pool="circle")
     assert len(posts) == 1
     assert posts[0]["image_url"] == "https://pbs.twimg.com/media/abc.jpg"
+
+def test_split_across_bridge_and_feedback_wire_keys(monkeypatch):
+    from app import main
+    store = IntelligenceStore(":memory:")
+    monkeypatch.setattr(main, "store", store)
+    store.upsert_articles([
+        {"id": i, "feed_id": i, "title": "Satellite launch", "url": "https://example.org/news"}
+        for i in (1, 2, 3)
+    ])
+    payload = main.DedupeFeedbackRequest(article_id=1, other_article_id=2, action="split")
+    clusters = asyncio.run(main.dedupe_feedback(payload))["clusters"]
+    assert clusters == store.get_clusters()
+    assert len(clusters) == 1 and clusters[0]["reason"]
+    assert not {1, 2}.issubset(clusters[0]["member_ids"])
+
+
+def test_reingest_preserves_enrichment_and_invalidates_changed_vectors():
+    store = IntelligenceStore(":memory:")
+    row = dict(id=1, feed_id=1, title="First", url="https://example.org/a", plain_text="snippet")
+    store.upsert_articles([row])
+    text = "article " * 900
+    assert store.update_article_full_text(1, text)
+    store.update_article_hero_image(1, "https://example.org/a.jpg")
+    minutes = store.get_article(1)["reading_time"]
+    store.save_embeddings([(1, hash_embed(text), "test")])
+    assert store.upsert_articles([{**row, "starred": True}]) == []
+    assert store.get_article(1)["plain_text"] == text
+    assert store.get_article(1)["reading_time"] == minutes
+    assert 1 in store.load_embeddings()
+    store.upsert_articles([{**row, "title": "Changed"}])
+    assert 1 not in store.load_embeddings()
+    store.upsert_articles([{**row, "url": "https://example.org/b"}])
+    new = store.get_article(1)
+    assert new["plain_text"] == "snippet" and not new["full_text_fetched"]
+    assert not new["hero_image_url"] and not new["hero_checked"]
+
+
+def test_video_id_requires_host_and_exact_id():
+    assert extract_video_id("https://example.org/?url=youtu.be/abc12345678") is None
+    assert extract_video_id("https://notyoutube.com/watch?v=abc12345678") is None
+    assert extract_video_id("https://youtube.com/watch?v=abc123456789") is None
+    assert extract_video_id("https://M.YouTube.com/live/abc12345678") == "abc12345678"
+
+
+def test_manual_sync_reports_failed_pull(monkeypatch):
+    import pytest
+    from app import main
+
+    async def failed(*args, **kwargs):
+        return {"pull_failed": True}
+    monkeypatch.setattr(main, "run_sync_cycle", failed)
+    with pytest.raises(main.HTTPException) as error:
+        asyncio.run(main.sync_now())
+    assert error.value.status_code == 502
+
+
+def test_unconfigured_pairing_does_not_consume_code(monkeypatch):
+    import pytest
+    from types import SimpleNamespace
+    from app import main
+
+    monkeypatch.setattr(main, "settings", SimpleNamespace(miniflux_api_key="", api_token=""))
+    monkeypatch.setattr(main.store, "consume_pairing_code", lambda _: pytest.fail("code consumed"))
+    request = SimpleNamespace(headers={}, client=None)
+    with pytest.raises(main.HTTPException) as error:
+        asyncio.run(main.pair_redeem(main.PairRedeemRequest(code="abcdefgh12345678"), request))
+    assert error.value.status_code == 503
