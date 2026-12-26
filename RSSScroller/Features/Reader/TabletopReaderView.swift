@@ -110,7 +110,7 @@ struct TabletopReaderView: View {
     private func focusedCardDisplay(_ entry: RSSEntry) -> some View {
         let yt = entry.youtubeVideoID.flatMap { store.youtubeSummaries[$0] }
         return HStack(spacing: 16) {
-            if let thumb = entry.youtubeVideoID.flatMap(YouTubeURLParser.thumbnailURL(videoID:)) ?? entry.heroImageURL {
+            if let thumb = store.heroImageURL(for: entry) {
                 CachedAsyncImage(url: thumb, contentMode: .fill, cornerRadius: 12)
                     .frame(width: 150, height: 112)
                     .clipped()

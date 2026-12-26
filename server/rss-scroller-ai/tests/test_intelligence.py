@@ -401,3 +401,43 @@ def test_discussion_parsers_and_hn_tree_flattening():
     assert "Second line." in flat[0]["text"]
     assert flat[1]["author"] == "bob"
     assert flat[1]["depth"] == 1
+
+
+def test_og_image_extraction_storage_preserve_and_x_media():
+    from app.extractor import extract_og_image_from_html
+    from app.x_feed import _normalize_tweets
+
+    html_doc = """
+    <html><head>
+      <meta property="og:image" content="/images/cover.jpg">
+      <meta property="og:image:secure_url" content="https://cdn.example.com/secure.jpg">
+    </head></html>
+    """
+    assert extract_og_image_from_html(html_doc, base_url="https://blog.example.com/post") == "https://cdn.example.com/secure.jpg"
+    assert extract_og_image_from_html('<meta property="og:image" content="/hero.png">', base_url="https://blog.example.com/a/b") == "https://blog.example.com/hero.png"
+    assert extract_og_image_from_html('<meta property="og:image" content="https://blog.example.com/favicon.ico">', base_url="https://blog.example.com") == ""
+
+    with tempfile.TemporaryDirectory() as tmp:
+        st = IntelligenceStore(os.path.join(tmp, "hero.db"))
+        st.upsert_articles([{"id": 1, "feed_id": 2, "title": "HN Story", "url": "https://example.com/1", "hero_image_url": ""}])
+        assert st.update_article_hero_image(1, "https://example.com/og.jpg") is True
+        # Subsequent Miniflux upsert with empty hero_image_url must NOT wipe the enriched URL
+        st.upsert_articles([{"id": 1, "feed_id": 2, "title": "HN Story", "url": "https://example.com/1", "hero_image_url": ""}])
+        assert st.get_hero_images()["1"] == "https://example.com/og.jpg"
+
+    payload = {
+        "data": [{
+            "id": "123",
+            "author_id": "u1",
+            "text": "Testing a huge new open-weights release with full benchmark tables and code!",
+            "public_metrics": {"like_count": 400, "retweet_count": 50, "quote_count": 5, "bookmark_count": 80},
+            "attachments": {"media_keys": ["3_999"]},
+        }],
+        "includes": {
+            "users": [{"id": "u1", "username": "karpathy", "name": "Andrej", "public_metrics": {"followers_count": 100000}}],
+            "media": [{"media_key": "3_999", "type": "photo", "url": "https://pbs.twimg.com/media/abc.jpg"}],
+        },
+    }
+    posts = _normalize_tweets(payload, pool="circle")
+    assert len(posts) == 1
+    assert posts[0]["image_url"] == "https://pbs.twimg.com/media/abc.jpg"

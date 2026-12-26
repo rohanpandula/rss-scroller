@@ -29,8 +29,25 @@ final class ImageDiskCache: @unchecked Sendable {
             return image
         }
 
-        var request = URLRequest(url: url)
+        var fetchURL = url
+        if url.scheme?.lowercased() == "http",
+           let host = url.host?.lowercased(),
+           !host.hasPrefix("10."),
+           !host.hasPrefix("192.168."),
+           !host.hasPrefix("127."),
+           host != "localhost",
+           var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) {
+            comps.scheme = "https"
+            if let upgraded = comps.url { fetchURL = upgraded }
+        }
+
+        var request = URLRequest(url: fetchURL)
         request.timeoutInterval = 15
+        request.setValue(
+            "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1",
+            forHTTPHeaderField: "User-Agent"
+        )
+        request.setValue("image/webp,image/png,image/jpeg,image/*;q=0.8,*/*;q=0.5", forHTTPHeaderField: "Accept")
         guard let (data, response) = try? await URLSession.shared.data(for: request),
               let http = response as? HTTPURLResponse,
               (200..<300).contains(http.statusCode),

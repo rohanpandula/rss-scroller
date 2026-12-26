@@ -40,7 +40,7 @@ struct ArticleDetailView: View {
                     inlineClusterStrip(cluster)
                 }
 
-                if let hero = currentEntry.heroImageURL,
+                if let hero = store.heroImageURL(for: currentEntry),
                    !blocks.contains(where: { if case .image(_, let u, _) = $0 { return u == hero }; return false }) {
                     CachedAsyncImage(url: hero, contentMode: .fit, cornerRadius: 10)
                         .frame(maxWidth: .infinity)

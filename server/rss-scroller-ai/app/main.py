@@ -48,7 +48,7 @@ async def lifespan(_: FastAPI):
         pass
 
 
-app = FastAPI(title="RSS Scroller Intelligence API", version="1.8.0", lifespan=lifespan)
+app = FastAPI(title="RSS Scroller Intelligence API", version="1.9.0", lifespan=lifespan)
 
 ALLOWED_OPEN_ACTIONS = {"ask", "article", "story", "watch", "subscribe", "pair"}
 ALLOWED_OPEN_PARAMS = {"entry_id", "q", "url", "story_id", "query_id", "code", "server"}
@@ -155,6 +155,7 @@ async def intelligence_bundle() -> dict[str, Any]:
         "watch_queries": queries,
         "watch_hits": hits,
         "unread_watch_hits": sum(1 for h in hits if not h["is_read"]),
+        "hero_images": store.get_hero_images(limit=500),
         "last_indexed_at": store.get_meta("last_indexed_at", ""),
     }
 

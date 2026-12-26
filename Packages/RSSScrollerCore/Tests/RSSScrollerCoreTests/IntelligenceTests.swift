@@ -265,6 +265,16 @@ final class IntelligenceTests: XCTestCase {
         XCTAssertEqual(thread.comments.first?.isOP, true)
     }
 
+    func testIntelligenceBundleHeroImagesDecoding() throws {
+        let withHero = #"{"hero_images":{"49":"https://example.com/og.jpg"}}"#
+        let decoded = try JSONDecoder().decode(IntelligenceBundle.self, from: Data(withHero.utf8))
+        XCTAssertEqual(decoded.heroImages[49], "https://example.com/og.jpg")
+
+        let legacy = #"{}"#
+        let decodedLegacy = try JSONDecoder().decode(IntelligenceBundle.self, from: Data(legacy.utf8))
+        XCTAssertTrue(decodedLegacy.heroImages.isEmpty)
+    }
+
     func testPairingLinkParserAndClient() async throws {
         let custom = PairingLinkParser.parse("rssscroller://pair?server=https%3A%2F%2Fexample.com&code=AbCdEfGh12345678")
         XCTAssertEqual(custom?.serverURL.absoluteString, "https://example.com")

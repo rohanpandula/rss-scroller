@@ -164,7 +164,7 @@ struct TriageDeckView: View {
                     .background(bucketColor(bucket).opacity(0.14), in: Capsule())
             }
 
-            if let hero = entry.youtubeVideoID.flatMap(YouTubeURLParser.thumbnailURL(videoID:)) ?? entry.heroImageURL {
+            if let hero = store.heroImageURL(for: entry) {
                 ZStack(alignment: .bottomTrailing) {
                     CachedAsyncImage(url: hero, contentMode: .fill, cornerRadius: 10)
                         .frame(height: 175)

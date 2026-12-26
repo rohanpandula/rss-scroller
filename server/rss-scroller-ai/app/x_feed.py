@@ -244,6 +244,12 @@ def _normalize_tweets(payload: dict[str, Any], *, pool: str = "circle", topic_la
     data = payload.get("data") or []
     includes = payload.get("includes") or {}
     users = {str(u["id"]): u for u in (includes.get("users") or []) if isinstance(u, dict) and u.get("id")}
+    media_by_key: dict[str, str] = {}
+    for m in includes.get("media") or []:
+        if isinstance(m, dict) and m.get("media_key"):
+            m_url = str(m.get("url") or m.get("preview_image_url") or "").strip()
+            if m_url.startswith(("http://", "https://")):
+                media_by_key[str(m["media_key"])] = m_url
     out: list[dict[str, Any]] = []
     for t in data:
         if not isinstance(t, dict) or not t.get("id"):
@@ -264,6 +270,8 @@ def _normalize_tweets(payload: dict[str, Any], *, pool: str = "circle", topic_la
         if len(clean_text) < 45 and not ext_links and likes < 150:
             continue
         score = likes + (3 * rts) + (2 * quotes) + (2 * bookmarks)
+        media_keys = (t.get("attachments") or {}).get("media_keys") or []
+        image_url = next((media_by_key[str(mk)] for mk in media_keys if str(mk) in media_by_key), "")
         item = {
             "id": str(t["id"]),
             "username": username,
@@ -271,6 +279,7 @@ def _normalize_tweets(payload: dict[str, Any], *, pool: str = "circle", topic_la
             "followers": followers,
             "text": clean_text,
             "links": ext_links,
+            "image_url": image_url,
             "url": f"https://x.com/{username}/status/{t['id']}",
             "created_at": str(t.get("created_at") or ""),
             "likes": likes,
@@ -325,9 +334,10 @@ async def fetch_recent_x_posts(
     }
     posts: dict[str, dict[str, Any]] = {}
     fields = {
-        "tweet.fields": "created_at,public_metrics,author_id,entities",
-        "expansions": "author_id",
+        "tweet.fields": "created_at,public_metrics,author_id,entities,attachments",
+        "expansions": "author_id,attachments.media_keys",
         "user.fields": "username,name,public_metrics",
+        "media.fields": "url,preview_image_url,type",
     }
 
     async with httpx.AsyncClient(timeout=15.0) as client:
@@ -551,6 +561,9 @@ async def build_trending_x_items(
                 f"<p><strong>{html.escape(blurb)}</strong></p>",
                 "<ul>",
             ]
+            cluster_img = next((str(x.get("image_url") or "") for x in grp if x.get("image_url")), "")
+            if cluster_img:
+                parts.insert(0, f'<p><img src="{html.escape(cluster_img, quote=True)}" alt="" /></p>')
             for x in grp[:6]:
                 links_html = " ".join(
                     f'<a href="{html.escape(u, quote=True)}">{html.escape(u[:60])}</a>'
@@ -571,6 +584,7 @@ async def build_trending_x_items(
                     "pub_date": newest_iso,
                     "description": f"{reason_str} — {blurb}",
                     "content_html": "\n".join(parts),
+                    "image_url": cluster_img,
                     "category": "Trending Cluster",
                     "score": round(lead["for_you_rank"], 3),
                 }
@@ -581,7 +595,10 @@ async def build_trending_x_items(
                 for u in lead["links"][:4]
             )
             links_block = f"<ul>{links_html}</ul>" if links_html else ""
+            single_img = str(lead.get("image_url") or "")
+            img_block = f'<p><img src="{html.escape(single_img, quote=True)}" alt="" /></p>\n' if single_img else ""
             body_html = (
+                f"{img_block}"
                 f"<p><em>{html.escape(reason_str)} · {_metrics_line(lead)}</em></p>"
                 f"<p>{html.escape(lead['text']).replace(chr(10), '<br/>')}</p>"
                 f"{links_block}"
@@ -597,6 +614,7 @@ async def build_trending_x_items(
                     "pub_date": lead["created_at"],
                     "description": f"{reason_str} — {lead['text'][:240]}",
                     "content_html": body_html,
+                    "image_url": single_img,
                     "category": lead["topic_label"] or ("Breakout" if lead["pool"] == "breakout" else "For You"),
                     "score": round(lead["for_you_rank"], 3),
                 }
@@ -629,6 +647,12 @@ def render_x_rss(items: list[dict[str, Any]], *, self_url: str = "") -> str:
     for it in items[:40]:
         pub = _rfc2822(str(it.get("pub_date") or ""))
         cat = _xml_escape(str(it.get("category") or "For You"))
+        img_url = str(it.get("image_url") or "").strip()
+        enclosure = (
+            f'\n    <enclosure url="{_xml_escape(img_url)}" type="image/jpeg" length="0" />'
+            if img_url.startswith(("http://", "https://"))
+            else ""
+        )
         entries.append(
             f"  <item>\n"
             f"    <title>{_xml_escape(str(it.get('title') or ''))}</title>\n"
@@ -636,7 +660,7 @@ def render_x_rss(items: list[dict[str, Any]], *, self_url: str = "") -> str:
             f'    <guid isPermaLink="false">{_xml_escape(str(it.get("id") or ""))}</guid>\n'
             f"    <pubDate>{pub}</pubDate>\n"
             f"    <dc:creator>{_xml_escape(str(it.get('author') or 'X'))}</dc:creator>\n"
-            f"    <category>{cat}</category>\n"
+            f"    <category>{cat}</category>{enclosure}\n"
             f"    <description>{_xml_escape(str(it.get('description') or ''))}</description>\n"
             f"    <content:encoded><![CDATA[{_cdata_safe(str(it.get('content_html') or ''))}]]></content:encoded>\n"
             f"  </item>"

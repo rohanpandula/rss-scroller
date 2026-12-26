@@ -137,7 +137,7 @@ struct MagazineCoverView: View {
         let prediction = store.triageScores[entry.id]
         let cluster = store.preferences.dedupeEnabled ? store.cluster(containing: entry.id) : nil
         let ytSummary = entry.youtubeVideoID.flatMap { store.youtubeSummaries[$0] }
-        let mediaURL = entry.youtubeVideoID.flatMap { YouTubeURLParser.thumbnailURL(videoID: $0) } ?? entry.heroImageURL
+        let mediaURL = store.heroImageURL(for: entry)
 
         return ZStack {
             if let mediaURL {
@@ -246,7 +246,7 @@ struct MagazineCoverView: View {
     private func compactEditorialRow(_ entry: RSSEntry) -> some View {
         let cluster = store.preferences.dedupeEnabled ? store.cluster(containing: entry.id) : nil
         let ytSummary = entry.youtubeVideoID.flatMap { store.youtubeSummaries[$0] }
-        let mediaURL = entry.youtubeVideoID.flatMap { YouTubeURLParser.thumbnailURL(videoID: $0) } ?? entry.heroImageURL
+        let mediaURL = store.heroImageURL(for: entry)
 
         return HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 3) {
@@ -321,7 +321,7 @@ struct MagazineCoverView: View {
     private func topFourTile(_ entry: RSSEntry) -> some View {
         let cluster = store.preferences.dedupeEnabled ? store.cluster(containing: entry.id) : nil
         let ytSummary = entry.youtubeVideoID.flatMap { store.youtubeSummaries[$0] }
-        let mediaURL = entry.youtubeVideoID.flatMap { YouTubeURLParser.thumbnailURL(videoID: $0) } ?? entry.heroImageURL
+        let mediaURL = store.heroImageURL(for: entry)
 
         return Group {
             if let mediaURL {

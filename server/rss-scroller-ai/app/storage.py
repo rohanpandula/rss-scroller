@@ -190,6 +190,7 @@ class IntelligenceStore:
         for ddl in (
             "ALTER TABLE youtube_cache ADD COLUMN is_short INTEGER NOT NULL DEFAULT 0",
             "ALTER TABLE articles ADD COLUMN full_text_fetched INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE articles ADD COLUMN hero_checked INTEGER NOT NULL DEFAULT 0",
         ):
             try:
                 self._conn.execute(ddl)
@@ -240,7 +241,7 @@ class IntelligenceStore:
                         status=excluded.status,
                         starred=excluded.starred,
                         reading_time=excluded.reading_time,
-                        hero_image_url=excluded.hero_image_url,
+                        hero_image_url=CASE WHEN excluded.hero_image_url != '' THEN excluded.hero_image_url ELSE articles.hero_image_url END,
                         is_youtube=excluded.is_youtube,
                         youtube_video_id=excluded.youtube_video_id,
                         updated_at=excluded.updated_at
@@ -299,6 +300,47 @@ class IntelligenceStore:
         with self._lock:
             row = self._conn.execute("SELECT * FROM articles WHERE id=?", (article_id,)).fetchone()
             return dict(row) if row else None
+
+    def get_articles_needing_hero_image(self, limit: int = 40) -> list[dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT id, url FROM articles
+                WHERE hero_image_url = '' AND hero_checked = 0 AND is_youtube = 0
+                ORDER BY published_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            return [dict(r) for r in rows]
+
+    def update_article_hero_image(self, article_id: int, hero_url: str) -> bool:
+        with self._lock:
+            if hero_url:
+                self._conn.execute(
+                    "UPDATE articles SET hero_image_url=?, hero_checked=1 WHERE id=?",
+                    (hero_url, int(article_id)),
+                )
+            else:
+                self._conn.execute(
+                    "UPDATE articles SET hero_checked=1 WHERE id=?",
+                    (int(article_id),),
+                )
+            self._conn.commit()
+        return bool(hero_url)
+
+    def get_hero_images(self, limit: int = 500) -> dict[str, str]:
+        with self._lock:
+            rows = self._conn.execute(
+                """
+                SELECT id, hero_image_url FROM articles
+                WHERE hero_image_url != ''
+                ORDER BY published_at DESC
+                LIMIT ?
+                """,
+                (limit,),
+            ).fetchall()
+            return {str(r["id"]): str(r["hero_image_url"]) for r in rows}
 
     def get_articles_missing_embeddings(self, limit: int = 200, model: str | None = None) -> list[dict[str, Any]]:
         with self._lock:

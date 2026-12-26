@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+from urllib.parse import urljoin
 
 import httpx
 from bs4 import BeautifulSoup
@@ -45,6 +46,100 @@ def extract_text_from_html(html: str, url: str = "") -> str:
     except Exception as exc:
         logger.debug("trafilatura failed for %s: %s", url, type(exc).__name__)
     return _bs4_fallback(html)
+
+
+_BAD_IMAGE_SUBSTRINGS = (
+    "favicon",
+    "pixel",
+    "1x1",
+    "spacer",
+    "doubleclick",
+    "feedburner",
+    "gravatar",
+    "statcounter",
+    "analytics",
+    ".ico",
+    ".svg",
+)
+
+
+def extract_og_image_from_html(html: str, base_url: str = "") -> str:
+    if not html:
+        return ""
+    soup = BeautifulSoup(html, "lxml")
+    candidates: list[str] = []
+    for attr, val in (
+        ("property", "og:image:secure_url"),
+        ("property", "og:image"),
+        ("name", "twitter:image"),
+        ("name", "twitter:image:src"),
+        ("property", "twitter:image"),
+    ):
+        for tag in soup.find_all("meta", attrs={attr: val}):
+            content = str(tag.get("content") or "").strip()
+            if content:
+                candidates.append(content)
+    for link in soup.find_all("link", rel=lambda v: v and "image_src" in ([v] if isinstance(v, str) else v)):
+        href = str(link.get("href") or "").strip()
+        if href:
+            candidates.append(href)
+
+    for raw in candidates:
+        if raw.lower().startswith("data:"):
+            continue
+        resolved = urljoin(base_url, raw) if base_url else raw
+        if resolved.startswith("//"):
+            resolved = "https:" + resolved
+        if resolved.startswith("http://"):
+            resolved = "https://" + resolved[len("http://"):]
+        if not resolved.startswith("https://"):
+            continue
+        lower = resolved.lower()
+        if any(bad in lower for bad in _BAD_IMAGE_SUBSTRINGS):
+            continue
+        return resolved
+    return ""
+
+
+async def extract_og_image(url: str, timeout: float = 6.0) -> str:
+    if not url or not url.startswith(("http://", "https://")):
+        return ""
+    lower = url.lower()
+    if any(
+        skip in lower
+        for skip in (
+            "news.ycombinator.com/item",
+            "x.com/",
+            "twitter.com/",
+            "youtube.com/",
+            "youtu.be/",
+            ".pdf",
+            ".zip",
+            ".mp4",
+            ".mp3",
+        )
+    ):
+        return ""
+    try:
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True) as client:
+            async with client.stream("GET", url, headers=_HEADERS) as resp:
+                if resp.status_code >= 400:
+                    return ""
+                ctype = resp.headers.get("content-type", "").lower()
+                if "html" not in ctype and "text/" not in ctype:
+                    return ""
+                chunks: list[bytes] = []
+                total = 0
+                async for chunk in resp.aiter_bytes():
+                    chunks.append(chunk)
+                    total += len(chunk)
+                    if total >= 65536:
+                        break
+                raw_html = b"".join(chunks).decode("utf-8", errors="ignore")
+                return extract_og_image_from_html(raw_html, base_url=str(resp.url))
+    except Exception as exc:
+        logger.debug("og:image fetch failed for %s: %s", url, type(exc).__name__)
+        return ""
 
 
 async def extract_full_text(url: str, timeout: float = 8.0, exa_api_key: str = "") -> str:

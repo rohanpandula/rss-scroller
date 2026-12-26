@@ -15,7 +15,7 @@ struct XFeedTuningSheet: View {
     @State private var statusMessage: String?
     @State private var errorMessage: String?
 
-    private let refreshOptions = [15, 30, 60, 120]
+    private let refreshOptions = [15, 30, 60, 120, 240, 360]
 
     var body: some View {
         NavigationStack {
@@ -145,7 +145,7 @@ struct XFeedTuningSheet: View {
                 Section("Refresh Schedule") {
                     Picker("Refresh Every", selection: $config.refreshMinutes) {
                         ForEach(refreshOptions, id: \.self) { minutes in
-                            Text("\(minutes) min").tag(minutes)
+                            Text(minutes >= 240 ? "\(minutes / 60) hr" : "\(minutes) min").tag(minutes)
                         }
                     }
 

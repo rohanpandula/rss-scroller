@@ -578,6 +578,7 @@ public struct IntelligenceBundle: Codable, Sendable {
     public var watchQueries: [WatchQuery]
     public var watchHits: [WatchHit]
     public var unreadWatchHits: Int
+    public var heroImages: [Int: String]
     public var lastIndexedAt: String
 
     public init(
@@ -589,6 +590,7 @@ public struct IntelligenceBundle: Codable, Sendable {
         watchQueries: [WatchQuery] = [],
         watchHits: [WatchHit] = [],
         unreadWatchHits: Int = 0,
+        heroImages: [Int: String] = [:],
         lastIndexedAt: String = ""
     ) {
         self.clusters = clusters
@@ -599,6 +601,7 @@ public struct IntelligenceBundle: Codable, Sendable {
         self.watchQueries = watchQueries
         self.watchHits = watchHits
         self.unreadWatchHits = unreadWatchHits
+        self.heroImages = heroImages
         self.lastIndexedAt = lastIndexedAt
     }
 
@@ -611,7 +614,42 @@ public struct IntelligenceBundle: Codable, Sendable {
         case watchQueries = "watch_queries"
         case watchHits = "watch_hits"
         case unreadWatchHits = "unread_watch_hits"
+        case heroImages = "hero_images"
         case lastIndexedAt = "last_indexed_at"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        clusters = try c.decodeIfPresent([StoryCluster].self, forKey: .clusters) ?? []
+        triageScores = try c.decodeIfPresent([TriagePrediction].self, forKey: .triageScores) ?? []
+        youtubeSummaries = try c.decodeIfPresent([YouTubeSummary].self, forKey: .youtubeSummaries) ?? []
+        followedStories = try c.decodeIfPresent([FollowedStory].self, forKey: .followedStories) ?? []
+        unreadStoryUpdates = try c.decodeIfPresent(Int.self, forKey: .unreadStoryUpdates) ?? 0
+        watchQueries = try c.decodeIfPresent([WatchQuery].self, forKey: .watchQueries) ?? []
+        watchHits = try c.decodeIfPresent([WatchHit].self, forKey: .watchHits) ?? []
+        unreadWatchHits = try c.decodeIfPresent(Int.self, forKey: .unreadWatchHits) ?? 0
+        let rawHero = try c.decodeIfPresent([String: String].self, forKey: .heroImages) ?? [:]
+        var parsedHero: [Int: String] = [:]
+        for (k, v) in rawHero {
+            if let id = Int(k), !v.isEmpty { parsedHero[id] = v }
+        }
+        heroImages = parsedHero
+        lastIndexedAt = try c.decodeIfPresent(String.self, forKey: .lastIndexedAt) ?? ""
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(clusters, forKey: .clusters)
+        try c.encode(triageScores, forKey: .triageScores)
+        try c.encode(youtubeSummaries, forKey: .youtubeSummaries)
+        try c.encode(followedStories, forKey: .followedStories)
+        try c.encode(unreadStoryUpdates, forKey: .unreadStoryUpdates)
+        try c.encode(watchQueries, forKey: .watchQueries)
+        try c.encode(watchHits, forKey: .watchHits)
+        try c.encode(unreadWatchHits, forKey: .unreadWatchHits)
+        let stringHero = Dictionary(uniqueKeysWithValues: heroImages.map { (String($0.key), $0.value) })
+        try c.encode(stringHero, forKey: .heroImages)
+        try c.encode(lastIndexedAt, forKey: .lastIndexedAt)
     }
 }
 

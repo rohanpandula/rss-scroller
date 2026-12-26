@@ -65,6 +65,7 @@ final class ScrollerStore {
     var watchQueries: [WatchQuery] = []
     var watchHits: [WatchHit] = []
     var unreadWatchHitsCount: Int = 0
+    var serverHeroImages: [Int: URL] = [:]
     var aiConnected: Bool = false
     var aiLastIndexedAt: String = ""
     private var localCannotLinkPairs: Set<String> = []
@@ -308,6 +309,7 @@ final class ScrollerStore {
         followedStories = []
         watchQueries = []
         watchHits = []
+        serverHeroImages = [:]
         sessionVisibleIDs = []
         try? await cacheStore.clearAll()
         ImageDiskCache.shared.clear()
@@ -426,6 +428,11 @@ final class ScrollerStore {
         watchQueries = bundle.watchQueries
         watchHits = bundle.watchHits
         unreadWatchHitsCount = bundle.unreadWatchHits
+        var heroMap: [Int: URL] = [:]
+        for (id, raw) in bundle.heroImages {
+            if let u = URL(string: raw) { heroMap[id] = u }
+        }
+        serverHeroImages = heroMap
         aiLastIndexedAt = bundle.lastIndexedAt
 
         lastKnownStoryUpdateIDs = Set(bundle.followedStories.flatMap { $0.updates.map(\.id) })
@@ -1263,6 +1270,16 @@ final class ScrollerStore {
             if candidate != currentDestination { return candidate }
         }
         return nil
+    }
+
+    func heroImageURL(for entry: RSSEntry) -> URL? {
+        if let vid = entry.youtubeVideoID, let thumb = YouTubeURLParser.thumbnailURL(videoID: vid) {
+            return thumb
+        }
+        if let direct = entry.heroImageURL {
+            return direct
+        }
+        return serverHeroImages[entry.id]
     }
 
     func feeds(in categoryId: Int) -> [RSSFeed] { feeds.filter { $0.categoryId == categoryId } }

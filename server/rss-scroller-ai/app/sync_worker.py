@@ -11,7 +11,7 @@ from bs4 import BeautifulSoup
 
 from .config import Settings
 from .dedupe import compute_clusters
-from .extractor import extract_full_text
+from .extractor import extract_full_text, extract_og_image
 from .following import check_followed_stories
 from .llm import LLMClient
 from .notify import send_telegram_alert
@@ -107,6 +107,21 @@ async def run_sync_cycle(
                 pulled = len(normalized)
         except Exception as exc:
             logger.warning("Miniflux pull failed: %s", exc)
+
+    # Enrich missing hero images (og:image / twitter:image) for HN and text-only feeds
+    hero_images_enriched = 0
+    if run_slow_checks:
+        img_candidates = store.get_articles_needing_hero_image(limit=40)
+        if img_candidates:
+            img_sem = asyncio.Semaphore(8)
+
+            async def _fetch_hero(art: dict[str, Any]) -> bool:
+                async with img_sem:
+                    hero_url = await extract_og_image(str(art.get("url") or ""))
+                    return store.update_article_hero_image(int(art["id"]), hero_url)
+
+            img_results = await asyncio.gather(*(_fetch_hero(a) for a in img_candidates), return_exceptions=True)
+            hero_images_enriched = sum(1 for r in img_results if r is True)
 
     # Enrich snippet-only articles with trafilatura full-text extraction (up to 12 per pass)
     full_text_enriched = 0
@@ -211,6 +226,7 @@ async def run_sync_cycle(
     elapsed = round(time.time() - started, 2)
     return {
         "pulled": pulled,
+        "hero_images_enriched": hero_images_enriched,
         "full_text_enriched": full_text_enriched,
         "embedded": embedded_count,
         "clusters": len(clusters),

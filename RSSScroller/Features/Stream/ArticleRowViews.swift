@@ -215,7 +215,7 @@ struct ArticleRowView: View {
                             .padding(4)
                     }
                 }
-            } else if let hero = entry.heroImageURL {
+            } else if let hero = store.heroImageURL(for: entry) {
                 CachedAsyncImage(url: hero, contentMode: .fill, cornerRadius: 7)
                     .frame(width: isDuoCover ? 56 : (compact ? 74 : 92), height: isDuoCover ? 56 : (compact ? 74 : 92))
                     .clipped()
@@ -237,7 +237,7 @@ struct ArticleRowView: View {
 
     private var cardBody: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if let hero = entry.heroImageURL {
+            if let hero = store.heroImageURL(for: entry) {
                 CachedAsyncImage(url: hero, contentMode: .fill, cornerRadius: 0)
                     .frame(height: compact ? 148 : 184)
                     .frame(maxWidth: .infinity)
@@ -383,6 +383,7 @@ struct TodayHeroCarousel: View {
     let entries: [RSSEntry]
     let onTap: (RSSEntry) -> Void
 
+    @Environment(ScrollerStore.self) private var store
     @Environment(\.classicPalette) private var palette
     @State private var index: Int = 0
 
@@ -443,7 +444,7 @@ struct TodayHeroCarousel: View {
 
     private func heroCard(_ entry: RSSEntry) -> some View {
         ZStack(alignment: .bottomLeading) {
-            CachedAsyncImage(url: entry.heroImageURL, contentMode: .fill, cornerRadius: 12)
+            CachedAsyncImage(url: store.heroImageURL(for: entry), contentMode: .fill, cornerRadius: 12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
 
