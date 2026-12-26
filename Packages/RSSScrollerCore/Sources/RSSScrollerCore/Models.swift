@@ -316,10 +316,36 @@ public struct RSSEntry: Codable, Identifiable, Hashable, Sendable {
         if let feedTitle = feed?.title, !feedTitle.isEmpty {
             return feedTitle
         }
-        if let host = URL(string: url)?.host(percentEncoded: false) {
-            return host.replacingOccurrences(of: "www.", with: "")
+        if let host = displayHost {
+            return host
         }
         return "Feed"
+    }
+
+    public var displayHost: String? {
+        guard let rawHost = URL(string: url)?.host(percentEncoded: false), !rawHost.isEmpty else {
+            return nil
+        }
+        let lower = rawHost.lowercased()
+        return lower.hasPrefix("www.") ? String(lower.dropFirst(4)) : lower
+    }
+
+    public var feedHost: String? {
+        guard let siteURL = feed?.siteURL, !siteURL.isEmpty,
+              let rawHost = URL(string: siteURL)?.host(percentEncoded: false), !rawHost.isEmpty else {
+            return nil
+        }
+        let lower = rawHost.lowercased()
+        return lower.hasPrefix("www.") ? String(lower.dropFirst(4)) : lower
+    }
+
+    public var isExternalAggregatorLink: Bool {
+        guard let host = displayHost else { return false }
+        if let feedHost {
+            return host != feedHost && !host.hasSuffix("." + feedHost)
+        }
+        let titleLower = (feed?.title ?? "").lowercased()
+        return titleLower.contains("hacker news") || titleLower.contains("reddit")
     }
 
     public var snippet: String {

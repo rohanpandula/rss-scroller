@@ -6,6 +6,7 @@ struct StreamContainerView: View {
 
     @Environment(ScrollerStore.self) private var store
     @Environment(\.classicPalette) private var palette
+    @Environment(\.duoLayout) private var metrics
     @State private var confirmMarkAllPresented = false
 
     private var activeViewMode: FeedViewMode {
@@ -66,41 +67,49 @@ struct StreamContainerView: View {
 
     private var topHeader: some View {
         let unread = store.unreadCount(for: store.currentDestination)
-        return HStack(spacing: 10) {
+        let isNarrow = metrics.formFactor == .duoCover || metrics.width < 390
+        let btnW: CGFloat = isNarrow ? 36 : 44
+        let btnH: CGFloat = isNarrow ? 40 : 44
+        return HStack(spacing: isNarrow ? 4 : 8) {
             Button(action: onToggleNavigation) {
                 Image(systemName: "line.3.horizontal")
-                    .font(.system(size: 18, weight: .medium))
+                    .font(.system(size: isNarrow ? 17 : 18, weight: .medium))
                     .foregroundStyle(palette.titleUnread)
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(width: btnW, height: btnH)
                     .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Open navigation menu")
 
             VStack(alignment: .leading, spacing: 1) {
                 Text(store.currentDestination.title)
-                    .font(.system(size: 17.5, weight: .bold))
+                    .font(.system(size: isNarrow ? 16.5 : 17.5, weight: .bold))
                     .foregroundStyle(palette.titleUnread)
                     .lineLimit(1)
+                    .truncationMode(.tail)
                 if unread > 0 || store.isSyncing {
                     Text(store.isSyncing ? "Syncing feeds…" : "\(unread) \(store.currentDestination == .readLater ? "saved" : "unread")")
                         .font(.system(size: 11, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(palette.metadata)
+                        .lineLimit(1)
                 }
             }
+            .layoutPriority(1)
 
-            Spacer()
+            Spacer(minLength: 4)
 
             if store.currentDestination != .readLater && !store.entries.isEmpty {
                 Button {
                     store.isShowingTriage = true
                 } label: {
                     Image(systemName: "rectangle.stack")
-                        .font(.system(size: 16, weight: .medium))
+                        .font(.system(size: isNarrow ? 15.5 : 16, weight: .medium))
                         .foregroundStyle(palette.snippet)
-                        .frame(minWidth: 44, minHeight: 44)
+                        .frame(width: btnW, height: btnH)
                         .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel("Open triage deck")
             }
 
@@ -129,22 +138,23 @@ struct StreamContainerView: View {
                     }
                 } label: {
                     Image(systemName: "checkmark")
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.system(size: isNarrow ? 15.5 : 16, weight: .semibold))
                         .foregroundStyle(palette.snippet)
-                        .frame(minWidth: 44, minHeight: 44)
+                        .frame(width: btnW, height: btnH)
                         .contentShape(Rectangle())
                 }
+                .plainMenuChrome()
                 .accessibilityLabel("Mark as read menu")
             }
 
-            overflowMenu
+            overflowMenu(btnW: btnW, btnH: btnH)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 6)
+        .padding(.horizontal, isNarrow ? 6 : 10)
+        .padding(.vertical, 4)
         .background(palette.background)
     }
 
-    private var overflowMenu: some View {
+    private func overflowMenu(btnW: CGFloat, btnH: CGFloat) -> some View {
         Menu {
             Section("View Layout") {
                 ForEach(FeedViewMode.allCases) { mode in
@@ -264,11 +274,12 @@ struct StreamContainerView: View {
             }
         } label: {
             Image(systemName: "ellipsis")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.system(size: 16.5, weight: .semibold))
                 .foregroundStyle(palette.snippet)
-                .frame(minWidth: 44, minHeight: 44)
+                .frame(width: btnW, height: btnH)
                 .contentShape(Rectangle())
         }
+        .plainMenuChrome()
         .accessibilityLabel("View options")
     }
 

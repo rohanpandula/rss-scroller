@@ -21,6 +21,7 @@
 		66B549E60CCBCA0FC1F1F072 /* DuoAdaptiveEnvironment.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31D1D6564525097508061F25 /* DuoAdaptiveEnvironment.swift */; };
 		68D0A2443801BAB9071178BB /* ClassicRootShellView.swift in Sources */ = {isa = PBXBuildFile; fileRef = F72F3B4091101EAEE51CC45F /* ClassicRootShellView.swift */; };
 		6BCC6A849A0B51114DA576A5 /* ArticleRowViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2F430C295D13264094EC594 /* ArticleRowViews.swift */; };
+		6E394BEEABD5F1FDFA03AEA4 /* UXAuditRunner.swift in Sources */ = {isa = PBXBuildFile; fileRef = B8A97292395CE3E02CD1B358 /* UXAuditRunner.swift */; };
 		715E72EE54BC2C9879EE0CAB /* FollowedStoriesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 636EB82B47B7BA48BCDBC71E /* FollowedStoriesView.swift */; };
 		72276657C7C8742FFDB35820 /* KeychainService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 11F65BCD5FEC61AAF2484E2A /* KeychainService.swift */; };
 		744FD5349DD1C38D543EF6E4 /* ClassicTheme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5D225A718A978666AE33F7D0 /* ClassicTheme.swift */; };
@@ -84,6 +85,7 @@
 		AEA6F6BB98567D87A4FEDC0E /* ArticlePagerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArticlePagerView.swift; sourceTree = "<group>"; };
 		B09935B42AD86D39E03C6711 /* AskArticleSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AskArticleSheet.swift; sourceTree = "<group>"; };
 		B169454E32A60C17805BC545 /* Haptics.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Haptics.swift; sourceTree = "<group>"; };
+		B8A97292395CE3E02CD1B358 /* UXAuditRunner.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UXAuditRunner.swift; sourceTree = "<group>"; };
 		BCF234BD22E78FF8D255EDD0 /* SimilarFeedsSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SimilarFeedsSheet.swift; sourceTree = "<group>"; };
 		C2F430C295D13264094EC594 /* ArticleRowViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArticleRowViews.swift; sourceTree = "<group>"; };
 		C74625838F06A27872CC3D80 /* SourceDeepDiveSheet.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SourceDeepDiveSheet.swift; sourceTree = "<group>"; };
@@ -260,6 +262,7 @@
 			children = (
 				8418D79ACCD0760D2F455B6B /* RSSScrollerApp.swift */,
 				E1646BDF2D9CE1735ED27649 /* ScrollerStore.swift */,
+				B8A97292395CE3E02CD1B358 /* UXAuditRunner.swift */,
 			);
 			path = App;
 			sourceTree = "<group>";
@@ -404,6 +407,7 @@
 				C8BA715AEB74FAB6B7F97141 /* SwipeableArticleRow.swift in Sources */,
 				93CC7384486C96AE1AA30DC4 /* TabletopReaderView.swift in Sources */,
 				AAC67347A361549D81D56C2D /* TriageDeckView.swift in Sources */,
+				6E394BEEABD5F1FDFA03AEA4 /* UXAuditRunner.swift in Sources */,
 				BA148BBE22ADE91873C45E53 /* WatchQueriesView.swift in Sources */,
 				47039229CD3F19C5608FC6E1 /* XFeedTuningSheet.swift in Sources */,
 				B3857038A0D386954588A4BB /* YouTubeReaderView.swift in Sources */,

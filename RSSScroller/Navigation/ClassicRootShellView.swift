@@ -206,6 +206,7 @@ struct ClassicRootShellView: View {
                 forceFullScreenReader = true
             })
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .clipped()
         }
     }
 
@@ -316,61 +317,6 @@ struct ClassicRootShellView: View {
                 .shadow(color: Color.black.opacity(openProgress * 0.24), radius: 16, x: 4, y: 0)
                 .gesture(drawerCloseGesture(drawerWidth: drawerWidth))
                 .allowsHitTesting(store.isDrawerOpen || isDraggingDrawer)
-        }
-        .overlay(alignment: .trailing) {
-            if metrics.usesCoverQuickRail && !store.isDrawerOpen && store.activeReaderEntryID == nil {
-                coverQuickActionRail
-                    .padding(.trailing, 8)
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
-            }
-        }
-    }
-
-    private var coverQuickActionRail: some View {
-        ClassicGlassGroup(spacing: 10) {
-            VStack(spacing: 10) {
-                Button {
-                    withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
-                        store.isDrawerOpen = true
-                    }
-                    Haptics.subtleSelection()
-                } label: {
-                    Image(systemName: "line.3.horizontal")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(palette.titleUnread)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
-                }
-                .accessibilityLabel("Open navigation drawer")
-                .classicGlassChrome(in: Circle(), interactive: true)
-
-                if store.currentDestination != .readLater && !store.entries.isEmpty {
-                    Button {
-                        store.isShowingTriage = true
-                        Haptics.subtleSelection()
-                    } label: {
-                        Image(systemName: "rectangle.stack")
-                            .font(.system(size: 16, weight: .semibold))
-                            .foregroundStyle(palette.accent)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Circle())
-                    }
-                    .accessibilityLabel("Open triage deck")
-                    .classicGlassChrome(in: Circle(), interactive: true)
-
-                    Button {
-                        store.markAllAsRead()
-                    } label: {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 16, weight: .bold))
-                            .foregroundStyle(palette.titleUnread)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Circle())
-                    }
-                    .accessibilityLabel("Mark all read")
-                    .classicGlassChrome(in: Circle(), interactive: true)
-                }
-            }
         }
     }
 

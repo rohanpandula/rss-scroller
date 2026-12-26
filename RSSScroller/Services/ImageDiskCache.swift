@@ -17,6 +17,18 @@ final class ImageDiskCache: @unchecked Sendable {
         try? FileManager.default.createDirectory(at: diskURL, withIntermediateDirectories: true)
     }
 
+    func cachedImage(for url: URL) -> PlatformImage? {
+        let key = Self.cacheKey(for: url)
+        return memory.object(forKey: key as NSString)
+    }
+
+    #if DEBUG
+    func seedMemoryImage(_ image: PlatformImage, for url: URL) {
+        let key = Self.cacheKey(for: url)
+        memory.setObject(image, forKey: key as NSString, cost: 1024)
+    }
+    #endif
+
     func image(for url: URL) async -> PlatformImage? {
         let key = Self.cacheKey(for: url)
         if let hit = memory.object(forKey: key as NSString) {
@@ -94,9 +106,10 @@ struct CachedAsyncImage: View {
     @State private var didFail = false
 
     var body: some View {
+        let activeImage = loadedImage ?? url.flatMap { ImageDiskCache.shared.cachedImage(for: $0) }
         Group {
-            if let loadedImage {
-                Image(platformImage: loadedImage)
+            if let activeImage {
+                Image(platformImage: activeImage)
                     .resizable()
                     .aspectRatio(contentMode: contentMode)
             } else if didFail {
@@ -118,6 +131,10 @@ struct CachedAsyncImage: View {
             loadedImage = nil
             guard let url else {
                 didFail = true
+                return
+            }
+            if let mem = ImageDiskCache.shared.cachedImage(for: url) {
+                loadedImage = mem
                 return
             }
             if let image = await ImageDiskCache.shared.image(for: url) {

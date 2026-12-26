@@ -30,6 +30,7 @@ struct PagedStackFeedView: View {
         let section: PageChunker.StreamSection?
         let sectionPageIndex: Int
         let sectionPageCount: Int
+        let isCappedPreview: Bool
         let magazineCover: PageChunker.MagazineCoverSplit?
     }
 
@@ -48,11 +49,13 @@ struct PagedStackFeedView: View {
                 ? PageChunker.splitTodayHighlights(entries: entries, maxHighlights: 3)
                 : (highlights: [RSSEntry](), remainder: magazineCover.remainder)
 
+            let chromeReserve: Double = (shouldGroupBySource ? 38.0 : 0.0) + 52.0
             let perPage = PageChunker.itemsPerPage(
-                viewportHeight: max(280, geo.size.height - (heroSplit.highlights.isEmpty ? 40 : 210)),
-                viewportWidth: geo.size.width,
+                viewportHeight: max(220.0, Double(geo.size.height) - (heroSplit.highlights.isEmpty ? 0.0 : 190.0)),
+                viewportWidth: Double(geo.size.width),
                 viewMode: viewMode,
-                density: density
+                density: density,
+                chromeHeight: chromeReserve
             )
 
             let units: [PagedUnit] = {
@@ -64,6 +67,7 @@ struct PagedStackFeedView: View {
                             section: nil,
                             sectionPageIndex: 0,
                             sectionPageCount: 1,
+                            isCappedPreview: false,
                             magazineCover: magazineCover
                         ))
                     }
@@ -75,17 +79,28 @@ struct PagedStackFeedView: View {
                         triageScores: store.triageScores,
                         sortOrder: store.preferences.sortOrder
                     )
-                    let groupedPerPage = max(1, perPage - 1)
                     for section in sections {
-                        let chunks = PageChunker.paginate(entries: section.entries, pageSize: groupedPerPage)
-                        for (idx, chunk) in chunks.enumerated() {
+                        let chunks = PageChunker.paginate(entries: section.entries, pageSize: perPage)
+                        if isTodayView, let firstChunk = chunks.first {
                             built.append(PagedUnit(
-                                entries: chunk,
+                                entries: firstChunk,
                                 section: section,
-                                sectionPageIndex: idx,
-                                sectionPageCount: chunks.count,
+                                sectionPageIndex: 0,
+                                sectionPageCount: 1,
+                                isCappedPreview: section.entries.count > firstChunk.count,
                                 magazineCover: nil
                             ))
+                        } else {
+                            for (idx, chunk) in chunks.enumerated() {
+                                built.append(PagedUnit(
+                                    entries: chunk,
+                                    section: section,
+                                    sectionPageIndex: idx,
+                                    sectionPageCount: chunks.count,
+                                    isCappedPreview: false,
+                                    magazineCover: nil
+                                ))
+                            }
                         }
                     }
                     return built
@@ -104,6 +119,7 @@ struct PagedStackFeedView: View {
                             section: nil,
                             sectionPageIndex: 0,
                             sectionPageCount: 1,
+                            isCappedPreview: false,
                             magazineCover: (hasMagazineCover && idx == 0) ? magazineCover : nil
                         )
                     }
@@ -111,7 +127,12 @@ struct PagedStackFeedView: View {
             }()
 
             let pages = units.map(\.entries)
-            let safePage = min(currentPage, max(0, units.count - 1))
+            #if DEBUG
+            let desiredPage = store.debugInitialPage ?? currentPage
+            #else
+            let desiredPage = currentPage
+            #endif
+            let safePage = min(desiredPage, max(0, units.count - 1))
 
             ZStack {
                 palette.background
@@ -244,7 +265,7 @@ struct PagedStackFeedView: View {
             if let magazineCover = unit.magazineCover {
                 MagazineCoverView(
                     cover: magazineCover,
-                    availableHeight: height - (totalPages > 1 ? 52 : 12),
+                    availableHeight: height - (totalPages > 1 ? 54 : 12),
                     availableWidth: width,
                     totalPages: totalPages,
                     onTap: onOpenArticle,
@@ -254,12 +275,17 @@ struct PagedStackFeedView: View {
                 if let section = unit.section {
                     sectionHeaderBar(
                         section: section,
+                        shownCount: items.count,
                         pageIndex: unit.sectionPageIndex,
-                        pageCount: unit.sectionPageCount
+                        pageCount: unit.sectionPageCount,
+                        isCappedPreview: unit.isCappedPreview
                     )
                 } else if !hero.isEmpty {
                     TodayHeroCarousel(entries: hero, onTap: onOpenArticle)
                 }
+
+                let hideSource = (unit.section != nil && !(unit.section?.isTopic ?? false))
+                    || store.currentDestination.feedId != nil
 
                 if viewMode == .cards {
                     let columns = isWide ? (width >= 980 ? 3 : 2) : 1
@@ -269,7 +295,7 @@ struct PagedStackFeedView: View {
                     let gridColumns = Array(repeating: GridItem(.flexible(), spacing: colSpacing), count: columns)
                     LazyVGrid(columns: gridColumns, spacing: 12) {
                         ForEach(items) { entry in
-                            wrappedRow(entry: entry, pageItems: items, pageIndex: pageIndex)
+                            wrappedRow(entry: entry, pageItems: items, pageIndex: pageIndex, hideSourceName: hideSource)
                         }
                     }
                     .padding(.horizontal, 14)
@@ -278,7 +304,7 @@ struct PagedStackFeedView: View {
                     let magSpacing: CGFloat = (metrics.formFactor == .duoUnfolded) ? CGFloat(metrics.hingeGutterWidth) : 0
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: magSpacing), GridItem(.flexible(), spacing: magSpacing)], spacing: 0) {
                         ForEach(items) { entry in
-                            wrappedRow(entry: entry, pageItems: items, pageIndex: pageIndex)
+                            wrappedRow(entry: entry, pageItems: items, pageIndex: pageIndex, hideSourceName: hideSource)
                         }
                     }
                 } else if viewMode == .fullArticles, let entry = items.first {
@@ -297,7 +323,7 @@ struct PagedStackFeedView: View {
                 } else {
                     VStack(spacing: 0) {
                         ForEach(items) { entry in
-                            wrappedRow(entry: entry, pageItems: items, pageIndex: pageIndex)
+                            wrappedRow(entry: entry, pageItems: items, pageIndex: pageIndex, hideSourceName: hideSource)
                         }
                     }
                 }
@@ -310,9 +336,10 @@ struct PagedStackFeedView: View {
                 HStack(spacing: 12) {
                     Button(action: onMarkAllRead) {
                         Label("Mark All Read", systemImage: "checkmark.circle.fill")
-                            .font(.system(size: 13, weight: .semibold))
+                            .font(.system(size: 12.5, weight: .semibold))
                             .foregroundStyle(palette.accent)
                     }
+                    .buttonStyle(.plain)
                     Spacer()
                     if let nextDest = store.nextUnreadDestination() {
                         Button {
@@ -327,14 +354,15 @@ struct PagedStackFeedView: View {
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(palette.titleUnread)
                         }
+                        .buttonStyle(.plain)
                     } else if store.preferences.pullUpToMarkAllRead {
                         Text("or pull up ↑")
                             .font(.system(size: 11.5))
                             .foregroundStyle(palette.metadata)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, totalPages > 1 ? 52 : 14)
+                .padding(.horizontal, 14)
+                .padding(.bottom, totalPages > 1 ? 50 : 12)
             }
         }
         .frame(width: width, height: height, alignment: .top)
@@ -342,7 +370,7 @@ struct PagedStackFeedView: View {
         .clipped()
     }
 
-    private func wrappedRow(entry: RSSEntry, pageItems: [RSSEntry], pageIndex: Int) -> some View {
+    private func wrappedRow(entry: RSSEntry, pageItems: [RSSEntry], pageIndex: Int, hideSourceName: Bool = false) -> some View {
         SwipeableArticleRow(
             entry: entry,
             onTap: { onOpenArticle(entry) },
@@ -371,7 +399,7 @@ struct PagedStackFeedView: View {
                 }
             }
         ) {
-            ArticleRowView(entry: entry, viewMode: viewMode, density: density)
+            ArticleRowView(entry: entry, viewMode: viewMode, density: density, hideSourceName: hideSourceName)
         }
     }
 
@@ -513,45 +541,58 @@ struct PagedStackFeedView: View {
         .shadow(color: .black.opacity(0.14), radius: 8, y: 3)
     }
 
-    private func sectionHeaderBar(section: PageChunker.StreamSection, pageIndex: Int, pageCount: Int) -> some View {
-        HStack(spacing: 8) {
+    private func sectionHeaderBar(
+        section: PageChunker.StreamSection,
+        shownCount: Int,
+        pageIndex: Int,
+        pageCount: Int,
+        isCappedPreview: Bool
+    ) -> some View {
+        HStack(spacing: 7) {
             if section.isTopic {
                 Image(systemName: "rectangle.3.group.fill")
-                    .font(.system(size: 12.5, weight: .bold))
+                    .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(palette.accent)
             } else if let fid = section.leadFeedId {
-                FeedFaviconView(feedId: fid, fallbackTitle: section.title, size: 16)
+                FeedFaviconView(feedId: fid, fallbackTitle: section.title, size: 15)
             }
             Text(section.title.uppercased())
-                .font(.system(size: 12, weight: .heavy))
-                .tracking(0.6)
+                .font(.system(size: 11.5, weight: .heavy))
+                .tracking(0.5)
                 .foregroundStyle(palette.titleUnread)
                 .lineLimit(1)
             if section.isTopic {
                 Text("TOPIC")
-                    .font(.system(size: 9, weight: .heavy))
-                    .tracking(0.5)
+                    .font(.system(size: 8.5, weight: .heavy))
+                    .tracking(0.4)
                     .foregroundStyle(palette.accent)
-                    .padding(.horizontal, 6)
+                    .padding(.horizontal, 5)
                     .padding(.vertical, 2)
                     .background(palette.accentSoft, in: Capsule())
             }
-            Text("\(section.entries.count)")
-                .font(.system(size: 11, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(palette.metadata)
-            if pageCount > 1 {
-                Text("· \(pageIndex + 1)/\(pageCount)")
-                    .font(.system(size: 10.5, weight: .medium))
+            if isCappedPreview {
+                Text("Top \(shownCount)")
+                    .font(.system(size: 10.5, weight: .semibold))
                     .monospacedDigit()
                     .foregroundStyle(palette.metadata)
+            } else {
+                Text("\(section.entries.count)")
+                    .font(.system(size: 11, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.metadata)
+                if pageCount > 1 {
+                    Text("· \(pageIndex + 1)/\(pageCount)")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.metadata)
+                }
             }
-            Spacer()
+            Spacer(minLength: 4)
             Button {
                 store.selectDestination(section.destination)
             } label: {
                 HStack(spacing: 3) {
-                    Text("Open")
+                    Text(isCappedPreview ? "All \(section.entries.count)" : "Open")
                     Image(systemName: "arrow.right")
                 }
                 .font(.system(size: 11.5, weight: .semibold))
@@ -559,8 +600,8 @@ struct PagedStackFeedView: View {
             }
             .buttonStyle(.plain)
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 9)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
         .background(palette.drawerBackground.opacity(0.65))
         .overlay(alignment: .bottom) {
             Rectangle().fill(palette.hairline).frame(height: 0.75)
@@ -618,10 +659,11 @@ struct PagedStackFeedView: View {
                     HStack(spacing: 5) {
                         Text(currentLabel)
                             .lineLimit(1)
-                            .frame(maxWidth: 140)
+                            .truncationMode(.tail)
+                            .frame(maxWidth: metrics.formFactor == .duoCover ? 146 : 168)
                         Text("\(current + 1)/\(total)")
                             .monospacedDigit()
-                            .opacity(0.75)
+                            .opacity(0.82)
                         Image(systemName: "chevron.up.chevron.down")
                             .font(.system(size: 9, weight: .bold))
                     }
@@ -631,6 +673,7 @@ struct PagedStackFeedView: View {
                     .frame(height: 24)
                     .background(palette.accent, in: Capsule())
                 }
+                .plainMenuChrome()
             } else {
                 ForEach(visibleIndices, id: \.self) { idx in
                     let active = idx == current

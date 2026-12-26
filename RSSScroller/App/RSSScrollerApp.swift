@@ -5,6 +5,12 @@ import SwiftUI
 struct RSSScrollerApp: App {
     @State private var store = ScrollerStore()
 
+    init() {
+        #if DEBUG && os(macOS)
+        UXAuditRunner.runIfRequested()
+        #endif
+    }
+
     var body: some Scene {
         #if os(macOS)
         WindowGroup {

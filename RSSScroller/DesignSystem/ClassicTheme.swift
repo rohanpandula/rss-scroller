@@ -149,17 +149,22 @@ struct ClassicGlassChromeModifier<S: InsettableShape>: ViewModifier {
     @Environment(\.classicPalette) private var palette
 
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, macOS 26.0, *) {
-            if interactive {
-                content.glassEffect(.regular.interactive(), in: shape)
-            } else {
-                content.glassEffect(.regular, in: shape)
-            }
+        #if os(iOS)
+        if #available(iOS 26.0, *) {
+            let style: Glass = interactive
+                ? .regular.tint(palette.elevatedBackground.opacity(palette.isDark ? 0.65 : 0.45)).interactive()
+                : .regular.tint(palette.elevatedBackground.opacity(palette.isDark ? 0.65 : 0.45))
+            content.glassEffect(style, in: shape)
         } else {
             content
                 .background(.ultraThinMaterial, in: shape)
                 .overlay(shape.strokeBorder(palette.hairline.opacity(0.75), lineWidth: 0.75))
         }
+        #else
+        content
+            .background(palette.elevatedBackground.opacity(0.94), in: shape)
+            .overlay(shape.strokeBorder(palette.hairline.opacity(0.9), lineWidth: 0.85))
+        #endif
     }
 }
 

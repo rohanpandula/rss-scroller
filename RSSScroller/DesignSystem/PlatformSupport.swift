@@ -88,6 +88,15 @@ extension View {
     }
 
     @ViewBuilder
+    func plainMenuChrome() -> some View {
+        #if os(macOS)
+        self.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        #else
+        self
+        #endif
+    }
+
+    @ViewBuilder
     func platformFullScreenOrSheet<Content: View>(
         isPresented: Binding<Bool>,
         @ViewBuilder content: @escaping () -> Content

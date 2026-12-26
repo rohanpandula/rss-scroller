@@ -104,4 +104,45 @@ final class HTMLContentParserTests: XCTestCase {
         let blocks = HTMLContentParser.parseArticleBlocks(html: "First paragraph.\n\nSecond paragraph.")
         XCTAssertEqual(blocks.count, 2)
     }
+
+    func testSnippetStripsHackerNewsAndRedditBoilerplate() {
+        let hnHTML = """
+        <p>Article URL: https://github.com/CyberTofue/Superintelligence-1</p>
+        <p>Comments URL: https://news.ycombinator.com/item?id=42900101</p>
+        <p>Points: 312</p>
+        <p># Comments: 148</p>
+        """
+        XCTAssertEqual(HTMLContentParser.extractPlainTextSnippet(html: hnHTML), "")
+
+        let redditHTML = #"<p>submitted by /u/someuser to r/swift [link] [comments]</p>"#
+        let redditClean = HTMLContentParser.extractPlainTextSnippet(html: redditHTML)
+        XCTAssertFalse(redditClean.contains("submitted by"))
+        XCTAssertFalse(redditClean.contains("[link]"))
+        XCTAssertFalse(redditClean.contains("[comments]"))
+
+        let mixed = "<p>Comments URL: https://news.ycombinator.com/item?id=1</p><p>Points: 50</p><p>Real summary text here.</p>"
+        XCTAssertEqual(HTMLContentParser.extractPlainTextSnippet(html: mixed), "Real summary text here.")
+    }
+
+    func testDisplayHostAndExternalAggregatorLink() {
+        let hnFeed = EntryFeedRef(id: 2, title: "Hacker News: Front Page", siteURL: "https://news.ycombinator.com")
+        let hnEntry = RSSEntry(
+            id: 1, feedId: 2, title: "Story",
+            url: "https://www.github.com/example/repo",
+            content: "", publishedAt: Date(), feed: hnFeed
+        )
+        XCTAssertEqual(hnEntry.displayHost, "github.com")
+        XCTAssertEqual(hnEntry.feedHost, "news.ycombinator.com")
+        XCTAssertTrue(hnEntry.isExternalAggregatorLink)
+
+        let vergeFeed = EntryFeedRef(id: 1, title: "The Verge", siteURL: "https://www.theverge.com")
+        let vergeEntry = RSSEntry(
+            id: 2, feedId: 1, title: "Review",
+            url: "https://www.theverge.com/2026/review",
+            content: "", publishedAt: Date(), feed: vergeFeed
+        )
+        XCTAssertEqual(vergeEntry.displayHost, "theverge.com")
+        XCTAssertEqual(vergeEntry.feedHost, "theverge.com")
+        XCTAssertFalse(vergeEntry.isExternalAggregatorLink)
+    }
 }

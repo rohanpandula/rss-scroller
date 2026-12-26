@@ -64,7 +64,7 @@ struct SmoothFeedView: View {
                                 : [GridItem(.flexible())]
                             LazyVGrid(columns: cols, spacing: 14) {
                                 ForEach(section.entries) { entry in
-                                    row(entry)
+                                    row(entry, hideSourceName: !section.isTopic)
                                 }
                             }
                             .padding(.horizontal, 14)
@@ -72,7 +72,7 @@ struct SmoothFeedView: View {
                             .padding(.bottom, 8)
                         } else {
                             ForEach(section.entries) { entry in
-                                row(entry)
+                                row(entry, hideSourceName: !section.isTopic)
                                     .onDisappear {
                                         if store.preferences.autoMarkReadOnScroll && entry.isUnread && store.currentDestination != .readLater {
                                             store.setEntriesStatus([entry.id], status: .read, showUndo: false)
@@ -87,14 +87,14 @@ struct SmoothFeedView: View {
                         : [GridItem(.flexible())]
                     LazyVGrid(columns: cols, spacing: 14) {
                         ForEach(heroSplit.remainder) { entry in
-                            row(entry)
+                            row(entry, hideSourceName: store.currentDestination.feedId != nil)
                         }
                     }
                     .padding(.horizontal, 14)
                     .padding(.top, 10)
                 } else {
                     ForEach(heroSplit.remainder) { entry in
-                        row(entry)
+                        row(entry, hideSourceName: store.currentDestination.feedId != nil)
                             .onDisappear {
                                 if store.preferences.autoMarkReadOnScroll && entry.isUnread && store.currentDestination != .readLater {
                                     store.setEntriesStatus([entry.id], status: .read, showUndo: false)
@@ -147,7 +147,7 @@ struct SmoothFeedView: View {
         }
     }
 
-    private func row(_ entry: RSSEntry) -> some View {
+    private func row(_ entry: RSSEntry, hideSourceName: Bool = false) -> some View {
         SwipeableArticleRow(
             entry: entry,
             onTap: { onOpenArticle(entry) },
@@ -180,6 +180,7 @@ struct SmoothFeedView: View {
                 entry: entry,
                 viewMode: viewMode,
                 density: density,
+                hideSourceName: hideSourceName,
                 onOpenWebsite: {
                     if let url = URL(string: entry.url) {
                         store.directBrowserURL = url

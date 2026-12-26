@@ -162,4 +162,25 @@ final class PageChunkerTests: XCTestCase {
         let total = sections.reduce(0) { $0 + $1.entries.count }
         XCTAssertEqual(total, entries.count)
     }
+
+    func testNarrowDuoCoverItemsPerPageWithExactChromeReserve() {
+        // Closed Duo viewport ~554pt tall after header, 352pt wide, grouped section header (38) + pageBar (52) = 90
+        let magCompact = PageChunker.itemsPerPage(
+            viewportHeight: 554,
+            viewportWidth: 352,
+            viewMode: .magazine,
+            density: .compact,
+            chromeHeight: 90
+        )
+        XCTAssertEqual(magCompact, 5)
+
+        let titleCompact = PageChunker.itemsPerPage(
+            viewportHeight: 554,
+            viewportWidth: 352,
+            viewMode: .titleOnly,
+            density: .compact,
+            chromeHeight: 90
+        )
+        XCTAssertEqual(titleCompact, 6)
+    }
 }

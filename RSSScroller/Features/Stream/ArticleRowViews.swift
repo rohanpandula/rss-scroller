@@ -5,6 +5,7 @@ struct ArticleRowView: View {
     let entry: RSSEntry
     let viewMode: FeedViewMode
     let density: ViewDensity
+    var hideSourceName: Bool = false
     var onOpenWebsite: (() -> Void)?
 
     @Environment(ScrollerStore.self) private var store
@@ -124,12 +125,12 @@ struct ArticleRowView: View {
             // Classic unread green indicator bar
             RoundedRectangle(cornerRadius: 1.5)
                 .fill(entry.isUnread ? palette.accent : Color.clear)
-                .frame(width: 3, height: compact ? 32 : 38)
+                .frame(width: 3, height: compact ? 28 : 34)
                 .padding(.top, 2)
 
-            VStack(alignment: .leading, spacing: compact ? 3 : 5) {
+            VStack(alignment: .leading, spacing: compact ? 3 : 4) {
                 Text(entry.title)
-                    .font(.system(size: isDuoCover ? 14 : (compact ? 14.5 : 16), weight: entry.isUnread ? .semibold : .regular))
+                    .font(.system(size: isDuoCover ? 13.5 : (compact ? 14.5 : 16), weight: entry.isUnread ? .semibold : .regular))
                     .foregroundStyle(entry.isUnread ? palette.titleUnread : palette.titleRead)
                     .lineLimit(isDuoCover ? 3 : 2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -144,41 +145,71 @@ struct ArticleRowView: View {
                     .padding(.top, 4)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, compact ? 9 : 13)
+        .padding(.horizontal, isDuoCover ? 12 : 14)
+        .padding(.vertical, isDuoCover ? (compact ? 7 : 10) : (compact ? 9 : 13))
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(palette.hairline)
                 .frame(height: 0.5)
-                .padding(.leading, 27)
+                .padding(.leading, isDuoCover ? 25 : 27)
         }
     }
 
     // MARK: - Magazine (Thumbnail + Headline + Snippet)
 
+    private var magazineRowLabel: String? {
+        if hideSourceName {
+            if entry.isExternalAggregatorLink, let host = entry.displayHost {
+                return host
+            }
+            return nil
+        }
+        return entry.sourceTitle.uppercased()
+    }
+
     private var magazineBody: some View {
-        HStack(alignment: .top, spacing: 12) {
-            VStack(alignment: .leading, spacing: compact ? 4 : 6) {
-                HStack(spacing: 6) {
+        let label = magazineRowLabel
+        let summaryOrSnippet = ytSummary?.summary.isEmpty == false ? (ytSummary?.summary ?? "") : entry.snippet
+
+        return HStack(alignment: .top, spacing: isDuoCover ? 10 : 12) {
+            VStack(alignment: .leading, spacing: compact ? 3 : 5) {
+                HStack(spacing: 5) {
                     if entry.isUnread {
                         Circle()
                             .fill(palette.accent)
-                            .frame(width: 6, height: 6)
+                            .frame(width: 5.5, height: 5.5)
                     }
-                    Text(entry.sourceTitle.uppercased())
-                        .font(.system(size: 10.5, weight: .bold))
-                        .tracking(0.35)
-                        .foregroundStyle(entry.isUnread ? palette.accent : palette.metadata)
-                        .lineLimit(1)
-                    Spacer()
+                    if let label {
+                        Text(label)
+                            .font(.system(size: 10.5, weight: hideSourceName ? .semibold : .bold))
+                            .tracking(hideSourceName ? 0.1 : 0.35)
+                            .foregroundStyle(entry.isUnread ? (hideSourceName ? palette.metadata : palette.accent) : palette.metadata)
+                            .lineLimit(1)
+                    } else if !entry.author.isEmpty && entry.author.caseInsensitiveCompare(entry.sourceTitle) != .orderedSame {
+                        Text(entry.author)
+                            .font(.system(size: 10.5, weight: .medium))
+                            .foregroundStyle(palette.metadata)
+                            .lineLimit(1)
+                    } else if let dur = ytSummary?.durationLabel {
+                        Text(dur)
+                            .font(.system(size: 10.5, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(palette.metadata)
+                    } else {
+                        Text("\(entry.effectiveReadingTimeMinutes)m read")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(palette.metadata)
+                    }
+                    Spacer(minLength: 4)
                     Text(entry.relativeAgeString())
-                        .font(.system(size: 11))
+                        .font(.system(size: 10.5))
                         .monospacedDigit()
                         .foregroundStyle(palette.metadata)
                     if entry.starred {
                         Image(systemName: "bookmark.fill")
-                            .font(.system(size: 10.5))
+                            .font(.system(size: 10))
                             .foregroundStyle(palette.accent)
                     }
                 }
@@ -190,19 +221,18 @@ struct ArticleRowView: View {
                     .minimumScaleFactor(isDuoCover ? 0.9 : 1.0)
                     .fixedSize(horizontal: false, vertical: true)
 
-                let summaryOrSnippet = ytSummary?.summary.isEmpty == false ? (ytSummary?.summary ?? "") : entry.snippet
                 if !summaryOrSnippet.isEmpty {
                     Text(summaryOrSnippet)
-                        .font(.system(size: compact ? 12.5 : 13.5))
+                        .font(.system(size: isDuoCover ? 12 : (compact ? 12.5 : 13.5)))
                         .foregroundStyle(entry.isUnread ? palette.snippet : palette.titleRead.opacity(0.85))
-                        .lineLimit(entry.isYouTubeVideo ? 3 : (compact ? 1 : 2))
+                        .lineLimit(entry.isYouTubeVideo ? (isDuoCover ? 2 : 3) : (compact ? 1 : 2))
                 }
             }
 
             if let vid = entry.youtubeVideoID, let thumb = YouTubeURLParser.thumbnailURL(videoID: vid) {
                 ZStack(alignment: .bottomTrailing) {
                     CachedAsyncImage(url: thumb, contentMode: .fill, cornerRadius: 7)
-                        .frame(width: isDuoCover ? 84 : (compact ? 104 : 124), height: isDuoCover ? 52 : (compact ? 64 : 76))
+                        .frame(width: isDuoCover ? 82 : (compact ? 100 : 120), height: isDuoCover ? 50 : (compact ? 62 : 74))
                         .clipped()
                     if let dur = ytSummary?.durationLabel {
                         Text(dur)
@@ -217,55 +247,60 @@ struct ArticleRowView: View {
                 }
             } else if let hero = store.heroImageURL(for: entry) {
                 CachedAsyncImage(url: hero, contentMode: .fill, cornerRadius: 7)
-                    .frame(width: isDuoCover ? 56 : (compact ? 74 : 92), height: isDuoCover ? 56 : (compact ? 74 : 92))
+                    .frame(width: isDuoCover ? 54 : (compact ? 70 : 88), height: isDuoCover ? 54 : (compact ? 70 : 88))
                     .clipped()
                     .opacity(entry.isUnread ? 1.0 : 0.6)
             }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, compact ? 12 : 16)
+        .padding(.horizontal, isDuoCover ? 12 : 14)
+        .padding(.vertical, isDuoCover ? (compact ? 9 : 12) : (compact ? 10 : 14))
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(palette.hairline)
                 .frame(height: 0.5)
-                .padding(.leading, 14)
+                .padding(.leading, isDuoCover ? 12 : 14)
         }
     }
 
     // MARK: - Cards (Visual Magazine Cards)
 
     private var cardBody: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let cardHeaderLabel: String = {
+            if hideSourceName, entry.isExternalAggregatorLink, let host = entry.displayHost {
+                return host
+            }
+            return entry.sourceTitle
+        }()
+        return VStack(alignment: .leading, spacing: 0) {
             if let hero = store.heroImageURL(for: entry) {
                 CachedAsyncImage(url: hero, contentMode: .fill, cornerRadius: 0)
-                    .frame(height: compact ? 148 : 184)
+                    .frame(height: isDuoCover ? (compact ? 116 : 148) : (compact ? 148 : 184))
                     .frame(maxWidth: .infinity)
                     .clipped()
                     .opacity(entry.isUnread ? 1.0 : 0.65)
             } else {
-                ZStack(alignment: .bottomLeading) {
-                    LinearGradient(
-                        colors: [palette.accent.opacity(0.22), palette.elevatedBackground],
-                        startPoint: .topTrailing,
-                        endPoint: .bottomLeading
-                    )
-                    Text(entry.sourceTitle.uppercased())
-                        .font(.system(size: 11, weight: .bold))
-                        .tracking(1.0)
-                        .foregroundStyle(palette.accent)
-                        .padding(14)
-                }
-                .frame(height: compact ? 72 : 92)
+                LinearGradient(
+                    colors: [palette.accent, palette.accent.opacity(0.45)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(height: 4)
                 .frame(maxWidth: .infinity)
             }
 
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
-                    FeedFaviconView(feedId: entry.feedId, fallbackTitle: entry.sourceTitle, size: 15)
-                    Text(entry.sourceTitle)
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(entry.isUnread ? palette.accent : palette.metadata)
+                    if !hideSourceName {
+                        FeedFaviconView(feedId: entry.feedId, fallbackTitle: entry.sourceTitle, size: 15)
+                    } else if entry.isUnread {
+                        Circle()
+                            .fill(palette.accent)
+                            .frame(width: 6, height: 6)
+                    }
+                    Text(cardHeaderLabel)
+                        .font(.system(size: 11.5, weight: .semibold))
+                        .foregroundStyle(entry.isUnread ? (hideSourceName ? palette.metadata : palette.accent) : palette.metadata)
                         .lineLimit(1)
                     Spacer()
                     Text(entry.relativeAgeString())
@@ -356,24 +391,37 @@ struct ArticleRowView: View {
     }
 
     private var metadataStrip: some View {
-        HStack(spacing: 6) {
-            FeedFaviconView(feedId: entry.feedId, fallbackTitle: entry.sourceTitle, size: 13)
-            Text(entry.sourceTitle)
-                .font(.system(size: 11.5, weight: .medium))
-                .foregroundStyle(palette.metadata)
-                .lineLimit(1)
-            Text("·")
-                .foregroundStyle(palette.metadata.opacity(0.6))
+        HStack(spacing: 5) {
+            if hideSourceName {
+                if entry.isExternalAggregatorLink, let host = entry.displayHost {
+                    Text(host)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(palette.metadata)
+                        .lineLimit(1)
+                    Text("·")
+                        .foregroundStyle(palette.metadata.opacity(0.6))
+                }
+            } else {
+                FeedFaviconView(feedId: entry.feedId, fallbackTitle: entry.sourceTitle, size: 13)
+                Text(entry.sourceTitle)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .foregroundStyle(palette.metadata)
+                    .lineLimit(1)
+                Text("·")
+                    .foregroundStyle(palette.metadata.opacity(0.6))
+            }
             Text(entry.relativeAgeString())
-                .font(.system(size: 11.5))
+                .font(.system(size: 11))
                 .monospacedDigit()
                 .foregroundStyle(palette.metadata)
-            Text("·")
-                .foregroundStyle(palette.metadata.opacity(0.6))
-            Text("\(entry.effectiveReadingTimeMinutes)m read")
-                .font(.system(size: 11.5))
-                .monospacedDigit()
-                .foregroundStyle(palette.metadata)
+            if !isDuoCover || !entry.isExternalAggregatorLink {
+                Text("·")
+                    .foregroundStyle(palette.metadata.opacity(0.6))
+                Text("\(entry.effectiveReadingTimeMinutes)m read")
+                    .font(.system(size: 11))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.metadata)
+            }
             Spacer()
         }
     }

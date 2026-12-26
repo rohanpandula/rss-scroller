@@ -167,7 +167,7 @@ struct TriageDeckView: View {
             if let hero = store.heroImageURL(for: entry) {
                 ZStack(alignment: .bottomTrailing) {
                     CachedAsyncImage(url: hero, contentMode: .fill, cornerRadius: 10)
-                        .frame(height: 175)
+                        .frame(height: metrics.formFactor == .duoUnfolded ? 240 : 175)
                         .frame(maxWidth: .infinity)
                         .clipped()
                     if let dur = yt?.durationLabel {
@@ -234,7 +234,7 @@ struct TriageDeckView: View {
             .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10))
         }
         .padding(18)
-        .frame(maxWidth: 520, maxHeight: .infinity, alignment: .top)
+        .frame(maxWidth: 520, maxHeight: metrics.formFactor == .duoUnfolded ? 560 : .infinity, alignment: .top)
         .background(palette.cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
         .overlay {
@@ -340,6 +340,7 @@ struct TriageDeckView: View {
                     }
                     .foregroundStyle(palette.snippet)
                 }
+                .buttonStyle(.plain)
 
                 Button {
                     performAction(.read, on: entry)
@@ -354,6 +355,7 @@ struct TriageDeckView: View {
                     }
                     .foregroundStyle(palette.accent)
                 }
+                .buttonStyle(.plain)
 
                 Button {
                     performAction(.save, on: entry)
@@ -369,6 +371,7 @@ struct TriageDeckView: View {
                             .foregroundStyle(palette.accent)
                     }
                 }
+                .buttonStyle(.plain)
 
                 Button {
                     store.openArticle(entry, within: queue)
@@ -383,6 +386,7 @@ struct TriageDeckView: View {
                     }
                     .foregroundStyle(palette.titleUnread)
                 }
+                .buttonStyle(.plain)
 
                 if store.undoBanner != nil {
                     Button {
@@ -398,6 +402,7 @@ struct TriageDeckView: View {
                         }
                         .foregroundStyle(palette.accent)
                     }
+                    .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 18)

@@ -96,6 +96,15 @@ final class ScrollerStore {
     private var lastKnownWatchHitIDs: Set<Int> = []
     private var discussionCache: [String: DiscussionThread] = [:]
 
+    #if DEBUG
+    var debugInitialPage: Int? = nil
+
+    func seedDiscussionCache(_ thread: DiscussionThread, for target: DiscussionTarget) {
+        let key = "\(target.kind.rawValue)-\(target.itemID)"
+        discussionCache[key] = thread
+    }
+    #endif
+
     init() {
         let loadedPrefs: ReaderPreferences
         if let data = UserDefaults.standard.data(forKey: "rss_scroller_preferences_v1"),

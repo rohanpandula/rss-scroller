@@ -6,19 +6,27 @@ public enum PageChunker {
         viewportHeight: Double,
         viewportWidth: Double,
         viewMode: FeedViewMode,
-        density: ViewDensity
+        density: ViewDensity,
+        chromeHeight: Double = 28.0
     ) -> Int {
-        let usableHeight = max(240.0, viewportHeight - 28.0)
+        let usableHeight = max(220.0, viewportHeight - chromeHeight)
         let isWide = viewportWidth >= 680.0
+        let isNarrowDuo = viewportWidth < 385.0
 
         switch viewMode {
         case .titleOnly:
-            let rowHeight = density == .compact ? 64.0 : 82.0
+            let rowHeight: Double = {
+                if isNarrowDuo { return density == .compact ? 70.0 : 86.0 }
+                return density == .compact ? 74.0 : 90.0
+            }()
             let rows = max(3, Int(floor(usableHeight / rowHeight)))
             return min(rows, isWide ? 18 : 14)
 
         case .magazine:
-            let rowHeight = density == .compact ? 112.0 : 138.0
+            let rowHeight: Double = {
+                if isNarrowDuo { return density == .compact ? 86.0 : 108.0 }
+                return density == .compact ? 104.0 : 130.0
+            }()
             let rows = max(2, Int(floor(usableHeight / rowHeight)))
             return min(rows * (isWide ? 2 : 1), isWide ? 12 : 8)
 
@@ -29,7 +37,9 @@ public enum PageChunker {
                 let rows = max(1, Int(floor(usableHeight / cardHeight)))
                 return max(columns, min(columns * rows, 6))
             } else {
-                let cardHeight = density == .compact ? 290.0 : 350.0
+                let cardHeight = isNarrowDuo
+                    ? (density == .compact ? 236.0 : 284.0)
+                    : (density == .compact ? 290.0 : 350.0)
                 let rows = max(1, Int(floor(usableHeight / cardHeight)))
                 return max(2, min(rows, 3))
             }

@@ -105,10 +105,27 @@ public enum HTMLContentParser {
         )
         cleaned = replaceRegex(pattern: "<[^>]+>", in: cleaned, with: "")
         cleaned = decodeHTMLEntities(cleaned)
+
+        // Strip common aggregator RSS boilerplate (Hacker News, Reddit)
+        cleaned = replaceRegex(pattern: "\\bArticle URL:\\s*https?://\\S+", in: cleaned, with: "")
+        cleaned = replaceRegex(pattern: "\\bComments URL:\\s*https?://\\S+", in: cleaned, with: "")
+        cleaned = replaceRegex(pattern: "\\bPoints:\\s*\\d+", in: cleaned, with: "")
+        cleaned = replaceRegex(pattern: "#\\s*Comments:\\s*\\d+", in: cleaned, with: "")
+        cleaned = replaceRegex(pattern: "\\bsubmitted by\\s+/u/\\S+", in: cleaned, with: "")
+        cleaned = replaceRegex(pattern: "\\[(?:link|comments)\\]", in: cleaned, with: "")
+
         let collapsed = cleaned
             .split(whereSeparator: { $0.isWhitespace || $0.isNewline })
             .joined(separator: " ")
             .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        // If only punctuation or bare URLs remain after stripping boilerplate, drop snippet
+        if collapsed.isEmpty || collapsed.range(of: "^[\\p{P}\\s]+$", options: .regularExpression) != nil {
+            return ""
+        }
+        if collapsed.range(of: "^https?://\\S+$", options: [.regularExpression, .caseInsensitive]) != nil {
+            return ""
+        }
 
         guard maxLength > 0, collapsed.count > maxLength else { return collapsed }
         let cutoff = collapsed.index(collapsed.startIndex, offsetBy: maxLength)

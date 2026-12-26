@@ -97,6 +97,8 @@ struct InlineReaderPaneView: View {
                 emptyPlaceholder
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
         .sheet(item: $askContext) { target in
             AskArticleSheet(
                 entry: target.entry,
@@ -129,9 +131,10 @@ struct InlineReaderPaneView: View {
                 Text("Aa")
                     .font(.system(size: 14.5, weight: .bold, design: .serif))
                     .foregroundStyle(palette.titleUnread)
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(width: 40, height: 40)
                     .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Typography and theme")
             .popover(isPresented: $showTypographyPopover) {
                 ReaderTypographyPopoverView()
@@ -144,9 +147,10 @@ struct InlineReaderPaneView: View {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(palette.snippet)
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(width: 40, height: 40)
                     .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Expand reader full screen")
 
             Button {
@@ -155,9 +159,10 @@ struct InlineReaderPaneView: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(palette.metadata)
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(width: 40, height: 40)
                     .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Close reader pane")
         }
         .padding(.horizontal, 10)
@@ -174,58 +179,65 @@ struct InlineReaderPaneView: View {
             guard let idx = currentIndex else { return false }
             return idx + 1 < entries.count
         }()
+        let compactBar = metrics.formFactor == .duoUnfolded || metrics.leftPaneWidth < 400
+        let btnSize: CGFloat = compactBar ? 38 : 44
 
-        return ClassicGlassGroup(spacing: 6) {
+        return ClassicGlassGroup(spacing: 4) {
             HStack(spacing: 2) {
-                toolbarButton(systemImage: "chevron.up", label: "Previous story", enabled: canPrev) {
+                toolbarButton(systemImage: "chevron.up", label: "Previous story", size: btnSize, enabled: canPrev) {
                     step(by: -1)
                 }
-                toolbarButton(systemImage: "chevron.down", label: "Next story", enabled: canNext) {
+                toolbarButton(systemImage: "chevron.down", label: "Next story", size: btnSize, enabled: canNext) {
                     step(by: 1)
                 }
-                Divider().frame(height: 20).padding(.horizontal, 2)
+                Divider().frame(height: 18).padding(.horizontal, 2)
                 toolbarButton(
                     systemImage: entry.starred ? "bookmark.fill" : "bookmark",
                     label: entry.starred ? "Remove bookmark" : "Save for later",
-                    tint: entry.starred ? palette.accent : palette.snippet
+                    tint: entry.starred ? palette.accent : palette.snippet,
+                    size: btnSize
                 ) {
                     store.toggleBookmark(for: entry.id)
                 }
                 toolbarButton(
                     systemImage: entry.isUnread ? "circle.fill" : "circle",
                     label: entry.isUnread ? "Mark read" : "Keep unread",
-                    tint: entry.isUnread ? palette.accent : palette.snippet
+                    tint: entry.isUnread ? palette.accent : palette.snippet,
+                    size: btnSize
                 ) {
                     store.setEntriesStatus([entry.id], status: entry.isUnread ? .read : .unread)
                     Haptics.subtleSelection()
                 }
                 toolbarButton(
                     systemImage: "text.magnifyingglass",
-                    label: entry.isYouTubeVideo ? "Ask the video" : "Ask the article"
+                    label: entry.isYouTubeVideo ? "Ask the video" : "Ask the article",
+                    size: btnSize
                 ) {
                     askContext = AskTarget(entry: entry, passage: "")
                 }
-                toolbarButton(systemImage: "pin", label: "Follow story") {
-                    Task {
-                        do {
-                            try await store.followStory(from: entry, trackWeb: true)
-                            withAnimation { followNotice = "Following story updates" }
-                        } catch {
-                            withAnimation { followNotice = "Could not follow story" }
-                        }
-                        try? await Task.sleep(for: .seconds(2.2))
-                        withAnimation { followNotice = nil }
-                    }
-                }
-                if !entry.isYouTubeVideo {
-                    toolbarButton(
-                        systemImage: store.isFetchingFullText ? "hourglass" : "doc.plaintext",
-                        label: "Fetch full article"
-                    ) {
-                        Task { _ = await store.fetchFullContent(for: entry.id) }
-                    }
-                }
                 Menu {
+                    Button {
+                        Task {
+                            do {
+                                try await store.followStory(from: entry, trackWeb: true)
+                                withAnimation { followNotice = "Following story updates" }
+                            } catch {
+                                withAnimation { followNotice = "Could not follow story" }
+                            }
+                            try? await Task.sleep(for: .seconds(2.2))
+                            withAnimation { followNotice = nil }
+                        }
+                    } label: {
+                        Label("Follow This Story", systemImage: "pin")
+                    }
+                    if !entry.isYouTubeVideo {
+                        Button {
+                            Task { _ = await store.fetchFullContent(for: entry.id) }
+                        } label: {
+                            Label("Fetch Full Article", systemImage: "doc.plaintext")
+                        }
+                    }
+                    Divider()
                     Button {
                         store.overrideTriage(entryId: entry.id, bucket: .mustRead)
                         Task {
@@ -252,24 +264,21 @@ struct InlineReaderPaneView: View {
                     } label: {
                         Label("Dig Deeper into \(entry.sourceTitle)", systemImage: "arrow.right.circle")
                     }
+                    if let url = URL(string: entry.url) {
+                        Divider()
+                        ShareLink(item: url, subject: Text(entry.title)) {
+                            Label("Share Article", systemImage: "square.and.arrow.up")
+                        }
+                    }
                 } label: {
-                    Image(systemName: "hand.thumbsup")
-                        .font(.system(size: 15.5, weight: .medium))
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(palette.snippet)
-                        .frame(width: 44, height: 44)
+                        .frame(width: btnSize, height: btnSize)
                         .contentShape(Circle())
                 }
-                .accessibilityLabel("Tune recommendations and source")
-                if let url = URL(string: entry.url) {
-                    ShareLink(item: url, subject: Text(entry.title)) {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.system(size: 15, weight: .medium))
-                            .foregroundStyle(palette.snippet)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Circle())
-                    }
-                    .accessibilityLabel("Share article")
-                }
+                .plainMenuChrome()
+                .accessibilityLabel("More article actions")
             }
             .padding(.horizontal, 6)
             .classicGlassChrome(in: Capsule(), interactive: true)
@@ -281,6 +290,7 @@ struct InlineReaderPaneView: View {
         systemImage: String,
         label: String,
         tint: Color? = nil,
+        size: CGFloat = 44,
         enabled: Bool = true,
         action: @escaping () -> Void
     ) -> some View {
@@ -288,9 +298,10 @@ struct InlineReaderPaneView: View {
             Image(systemName: systemImage)
                 .font(.system(size: 15.5, weight: .medium))
                 .foregroundStyle((tint ?? palette.snippet).opacity(enabled ? 1.0 : 0.35))
-                .frame(width: 44, height: 44)
+                .frame(width: size, height: size)
                 .contentShape(Circle())
         }
+        .buttonStyle(.plain)
         .disabled(!enabled)
         .accessibilityLabel(label)
     }

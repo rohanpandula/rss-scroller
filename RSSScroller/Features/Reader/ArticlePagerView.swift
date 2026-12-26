@@ -135,6 +135,8 @@ struct ArticlePagerView: View {
                 .transition(.opacity)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
         .onAppear {
             selectedID = store.activeReaderEntryID ?? entries.first?.id ?? 0
         }
@@ -177,9 +179,10 @@ struct ArticlePagerView: View {
                 Image(systemName: "chevron.left")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(palette.titleUnread)
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Back to feed")
 
             Spacer()
@@ -199,9 +202,10 @@ struct ArticlePagerView: View {
                 Text("Aa")
                     .font(.system(size: 15.5, weight: .bold, design: .serif))
                     .foregroundStyle(palette.titleUnread)
-                    .frame(minWidth: 44, minHeight: 44)
+                    .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Typography and theme")
             .popover(isPresented: $showTypographyPopover) {
                 typographyPopover
@@ -218,16 +222,17 @@ struct ArticlePagerView: View {
 
     private func bottomBar(_ entry: RSSEntry) -> some View {
         ClassicGlassGroup(spacing: 4) {
-            HStack(spacing: 4) {
+            HStack(spacing: 2) {
                 Button {
                     store.toggleBookmark(for: entry.id)
                 } label: {
                     Image(systemName: entry.starred ? "bookmark.fill" : "bookmark")
-                        .font(.system(size: 17.5))
+                        .font(.system(size: 17))
                         .foregroundStyle(entry.starred ? palette.accent : palette.snippet)
-                        .frame(width: 44, height: 44)
+                        .frame(width: 42, height: 42)
                         .contentShape(Circle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel(entry.starred ? "Remove bookmark" : "Save for later")
 
                 Button {
@@ -235,64 +240,58 @@ struct ArticlePagerView: View {
                     Haptics.subtleSelection()
                 } label: {
                     Image(systemName: entry.isUnread ? "circle.fill" : "circle")
-                        .font(.system(size: 16.5))
+                        .font(.system(size: 16))
                         .foregroundStyle(entry.isUnread ? palette.accent : palette.snippet)
-                        .frame(width: 44, height: 44)
+                        .frame(width: 42, height: 42)
                         .contentShape(Circle())
                 }
+                .buttonStyle(.plain)
                 .accessibilityLabel(entry.isUnread ? "Mark as read" : "Keep unread")
 
                 Button {
                     askTarget = AskContext(entry: entry, passage: "")
                 } label: {
                     Image(systemName: "text.magnifyingglass")
-                        .font(.system(size: 17.5))
-                        .foregroundStyle(palette.snippet)
-                        .frame(width: 44, height: 44)
-                        .contentShape(Circle())
-                }
-                .accessibilityLabel(entry.isYouTubeVideo ? "Ask the video" : "Ask the article")
-
-                Button {
-                    Task {
-                        do {
-                            try await store.followStory(from: entry, trackWeb: true)
-                            withAnimation { followNotice = "Following story updates" }
-                            try? await Task.sleep(for: .seconds(2.2))
-                            withAnimation { followNotice = nil }
-                        } catch {
-                            withAnimation { followNotice = "Could not follow story" }
-                            try? await Task.sleep(for: .seconds(2.2))
-                            withAnimation { followNotice = nil }
-                        }
-                    }
-                } label: {
-                    Image(systemName: "pin")
                         .font(.system(size: 17))
                         .foregroundStyle(palette.snippet)
-                        .frame(width: 44, height: 44)
+                        .frame(width: 42, height: 42)
                         .contentShape(Circle())
                 }
-                .accessibilityLabel("Follow this story")
+                .buttonStyle(.plain)
+                .accessibilityLabel(entry.isYouTubeVideo ? "Ask the video" : "Ask the article")
 
                 if !entry.isYouTubeVideo {
                     Button {
                         Task { _ = await store.fetchFullContent(for: entry.id) }
                     } label: {
                         if store.isFetchingFullText {
-                            ProgressView().tint(palette.accent).frame(width: 44, height: 44)
+                            ProgressView().tint(palette.accent).frame(width: 42, height: 42)
                         } else {
                             Image(systemName: "doc.plaintext")
-                                .font(.system(size: 17))
+                                .font(.system(size: 16.5))
                                 .foregroundStyle(palette.snippet)
-                                .frame(width: 44, height: 44)
+                                .frame(width: 42, height: 42)
                                 .contentShape(Circle())
                         }
                     }
+                    .buttonStyle(.plain)
                     .accessibilityLabel("Fetch full article text")
                 }
 
                 Menu {
+                    Button {
+                        Task {
+                            do {
+                                try await store.followStory(from: entry, trackWeb: true)
+                                showNotice("Following story updates")
+                            } catch {
+                                showNotice("Could not follow story")
+                            }
+                        }
+                    } label: {
+                        Label("Follow This Story", systemImage: "pin")
+                    }
+                    Divider()
                     Button {
                         store.overrideTriage(entryId: entry.id, bucket: .mustRead)
                         showNotice("Boosted similar stories")
@@ -311,25 +310,21 @@ struct ArticlePagerView: View {
                     } label: {
                         Label("Dig Deeper into \(entry.sourceTitle)", systemImage: "arrow.right.circle")
                     }
+                    if let url = URL(string: entry.url) {
+                        Divider()
+                        ShareLink(item: url, subject: Text(entry.title)) {
+                            Label("Share", systemImage: "square.and.arrow.up")
+                        }
+                    }
                 } label: {
-                    Image(systemName: "hand.thumbsup")
-                        .font(.system(size: 16.5))
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(palette.snippet)
-                        .frame(width: 44, height: 44)
+                        .frame(width: 42, height: 42)
                         .contentShape(Circle())
                 }
-                .accessibilityLabel("Tune recommendations and source")
-
-                if let url = URL(string: entry.url) {
-                    ShareLink(item: url, subject: Text(entry.title)) {
-                        Image(systemName: "square.and.arrow.up")
-                            .font(.system(size: 17.5))
-                            .foregroundStyle(palette.snippet)
-                            .frame(width: 44, height: 44)
-                            .contentShape(Circle())
-                    }
-                    .accessibilityLabel("Share")
-                }
+                .plainMenuChrome()
+                .accessibilityLabel("More article actions")
             }
             .padding(.horizontal, 8)
             .classicGlassChrome(in: Capsule(), interactive: true)
