@@ -16,6 +16,7 @@ from typing import Any
 
 
 REMOTE_AUDIT_SCRIPT = r"""
+import html as html_lib
 import json, os, re, sqlite3, urllib.request, xml.etree.ElementTree as ET
 from app.sync_worker import is_sponsored_ad
 from app.discussions import extract_hn_id, flatten_hn_tree
@@ -25,9 +26,9 @@ conn.row_factory = sqlite3.Row
 
 report = {
     "unread_ads": [],
-    "x_rss_issues": [],
+    "x_live_rss_issues": [],
+    "x_db_warnings": [],
     "publisher_stubs": [],
-    "truncated_x_notes": [],
     "article_count": 0,
     "unread_count": 0,
 }
@@ -56,11 +57,13 @@ for r in rows:
         report["publisher_stubs"].append({"id": int(r["id"]), "feed": r["feed_title"], "title": title, "url": url, "len": len(plain)})
     if ("//x.com/" in url.lower() or "//twitter.com/" in url.lower()):
         if "&amp;gt;" in html or "&amp;lt;" in html or "&amp;amp;" in html:
-            report["x_rss_issues"].append({"id": int(r["id"]), "issue": "double_escaped_entity", "title": title[:80]})
+            report["x_db_warnings"].append({"id": int(r["id"]), "issue": "double_escaped_entity", "title": title[:80]})
         if "/video/1" in html or "/photo/1" in html:
-            report["x_rss_issues"].append({"id": int(r["id"]), "issue": "raw_media_url", "title": title[:80]})
+            report["x_db_warnings"].append({"id": int(r["id"]), "issue": "raw_media_url", "title": title[:80]})
+        if "https://t.co/" in html or "http://t.co/" in html:
+            report["x_db_warnings"].append({"id": int(r["id"]), "issue": "unexpanded_tco_link", "title": title[:80]})
 
-# Live /x/feed.xml check
+# Live /x/feed.xml check (strict gate fails on live feed regressions only)
 token = os.environ.get("API_TOKEN", "")
 headers = {"Authorization": f"Bearer {token}"} if token else {}
 try:
@@ -69,18 +72,20 @@ try:
         xml_text = resp.read().decode("utf-8", errors="replace")
     ET.fromstring(xml_text)
     if "/video/1" in xml_text:
-        report["x_rss_issues"].append({"id": "feed", "issue": "video_slash_1"})
+        report["x_live_rss_issues"].append({"id": "feed", "issue": "video_slash_1"})
     if "/photo/1" in xml_text:
-        report["x_rss_issues"].append({"id": "feed", "issue": "photo_slash_1"})
+        report["x_live_rss_issues"].append({"id": "feed", "issue": "photo_slash_1"})
     if "View on X" in xml_text:
-        report["x_rss_issues"].append({"id": "feed", "issue": "view_on_x_literal"})
+        report["x_live_rss_issues"].append({"id": "feed", "issue": "view_on_x_literal"})
+    if "https://t.co/" in xml_text or "http://t.co/" in xml_text:
+        report["x_live_rss_issues"].append({"id": "feed", "issue": "unexpanded_tco_link"})
     for pat in (r"\b1 likes\b", r"\b1 reposts\b", r"\b1 bookmarks\b"):
         if re.search(pat, xml_text):
-            report["x_rss_issues"].append({"id": "feed", "issue": f"grammar:{pat}"})
+            report["x_live_rss_issues"].append({"id": "feed", "issue": f"grammar:{pat}"})
     if re.search(r"&amp;(?:gt|lt|amp);", xml_text):
-        report["x_rss_issues"].append({"id": "feed", "issue": "double_escaped_xml"})
+        report["x_live_rss_issues"].append({"id": "feed", "issue": "double_escaped_xml"})
 except Exception as exc:
-    report["x_rss_issues"].append({"id": "feed", "issue": f"fetch_error:{type(exc).__name__}"})
+    report["x_live_rss_issues"].append({"id": "feed", "issue": f"fetch_error:{type(exc).__name__}"})
 
 # Build representative snapshot covering every feed archetype
 EXPORT = __EXPORT_FLAG__
@@ -197,7 +202,7 @@ if EXPORT:
                     "author": op,
                     "points": int(payload.get("points") or 0),
                     "num_comments": len(flat),
-                    "self_text": re.sub(r"<[^>]+>", "\n", raw_text).strip(),
+                    "self_text": html_lib.unescape(re.sub(r"<[^>]+>", "\n", raw_text)).strip(),
                     "fallback_web": False,
                     "comments": flat,
                 },
@@ -230,12 +235,51 @@ print(json.dumps({"report": report, "snapshot": snapshot}))
 """
 
 
+def verify_snapshot_file(path: str) -> list[str]:
+    """Run offline hygiene checks on an exported snapshot JSON."""
+    with open(path, "r", encoding="utf-8") as fh:
+        snap = json.load(fh)
+    issues: list[str] = []
+    double_entity_re = re.compile(r"&amp;(?:gt|lt|amp);")
+    raw_entity_re = re.compile(r"&#x27;|&#39;|&amp;gt;|&amp;lt;|&amp;amp;")
+    tco_re = re.compile(r"https?://t\.co/")
+    sponsor_url_re = re.compile(r"/sponsor/|/sponsored/", re.IGNORECASE)
+    for e in snap.get("entries", []):
+        title = str(e.get("title") or "")
+        url = str(e.get("url") or "")
+        content = str(e.get("content") or "")
+        if not title.strip():
+            issues.append(f"empty_title:{e.get('id')}")
+        if sponsor_url_re.search(url) or title.strip().lower().startswith("[sponsor]"):
+            issues.append(f"snapshot_sponsor_leak:{e.get('id')}:{title[:60]}")
+        if "//x.com/" in url.lower() or "//twitter.com/" in url.lower():
+            if double_entity_re.search(content):
+                issues.append(f"snapshot_double_escaped_entity:{e.get('id')}")
+            if tco_re.search(content):
+                issues.append(f"snapshot_unexpanded_tco:{e.get('id')}")
+    for d in snap.get("discussions", []):
+        th = d.get("thread") or {}
+        st = str(th.get("self_text") or "")
+        if raw_entity_re.search(st):
+            issues.append(f"snapshot_discussion_raw_entity:{d.get('key')}")
+    return issues
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Audit live RSS Scroller Tower content and export Duo E2E snapshot.")
     parser.add_argument("--ssh-host", default=os.environ.get("RSS_AUDIT_SSH_HOST", ""), help="SSH target (e.g. user@host)")
     parser.add_argument("--export-snapshot", default="", help="Write sanitized snapshot JSON to this path")
-    parser.add_argument("--strict", action="store_true", help="Exit non-zero if unread ads or X RSS issues are found")
+    parser.add_argument("--verify-snapshot", default="", help="Run offline content hygiene checks on an existing snapshot JSON")
+    parser.add_argument("--strict", action="store_true", help="Exit non-zero if unread ads, live /x/feed.xml issues, or snapshot issues are found")
     args = parser.parse_args()
+
+    if args.verify_snapshot:
+        issues = verify_snapshot_file(args.verify_snapshot)
+        print(f"=== Offline Snapshot Verification ({args.verify_snapshot}) ===")
+        print(f"  Snapshot hygiene issues : {len(issues)}")
+        for issue in issues[:10]:
+            print(f"    - {issue}")
+        return 1 if (args.strict and issues) else 0
 
     if not args.ssh_host:
         print("ERROR: Provide --ssh-host or set RSS_AUDIT_SSH_HOST.", file=sys.stderr)
@@ -250,29 +294,38 @@ def main() -> int:
 
     data = json.loads(proc.stdout)
     report: dict[str, Any] = data["report"]
+    live_x_issues = report.get("x_live_rss_issues", [])
+    db_x_warnings = report.get("x_db_warnings", [])
     print(f"=== Live Content Audit ({report['article_count']} articles, {report['unread_count']} unread) ===")
     print(f"  Unread sponsor/ad leaks : {len(report['unread_ads'])}")
     for item in report["unread_ads"][:5]:
         print(f"    - [{item['id']}] {item['feed']}: {item['title']}")
-    print(f"  X RSS / entity issues   : {len(report['x_rss_issues'])}")
-    for item in report["x_rss_issues"][:5]:
+    print(f"  Live /x/feed.xml issues : {len(live_x_issues)}")
+    for item in live_x_issues[:5]:
+        print(f"    - [{item['id']}] {item['issue']} {item.get('title', '')}")
+    print(f"  Archived DB X warnings  : {len(db_x_warnings)} (historical, non-blocking)")
+    for item in db_x_warnings[:5]:
         print(f"    - [{item['id']}] {item['issue']} {item.get('title', '')}")
     print(f"  Publisher stub warnings : {len(report['publisher_stubs'])}")
     for item in report["publisher_stubs"][:5]:
         print(f"    - [{item['id']}] {item['feed']} ({item['len']} chars): {item['title']}")
 
+    snap_issues: list[str] = []
     if args.export_snapshot and data.get("snapshot"):
         out_path = os.path.abspath(args.export_snapshot)
         os.makedirs(os.path.dirname(out_path), exist_ok=True)
         with open(out_path, "w", encoding="utf-8") as fh:
             json.dump(data["snapshot"], fh)
         snap = data["snapshot"]
+        snap_issues = verify_snapshot_file(out_path)
         print(
             f"Exported snapshot -> {out_path} "
-            f"(feeds={len(snap['feeds'])}, entries={len(snap['entries'])}, discussions={len(snap['discussions'])})"
+            f"(feeds={len(snap['feeds'])}, entries={len(snap['entries'])}, discussions={len(snap['discussions'])}, issues={len(snap_issues)})"
         )
+        for issue in snap_issues[:10]:
+            print(f"    - {issue}")
 
-    if args.strict and (report["unread_ads"] or report["x_rss_issues"]):
+    if args.strict and (report["unread_ads"] or live_x_issues or snap_issues):
         return 1
     return 0
 

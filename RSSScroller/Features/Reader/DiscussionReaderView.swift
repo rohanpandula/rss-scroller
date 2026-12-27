@@ -385,7 +385,7 @@ struct DiscussionReaderView: View {
                 .frame(maxWidth: 720, alignment: .leading)
                 .padding(.horizontal, 14)
                 .padding(.top, 12)
-                .padding(.bottom, 24)
+                .padding(.bottom, 88)
                 .frame(maxWidth: .infinity)
             }
             .onScrollGeometryChange(for: Double.self) { geo in
