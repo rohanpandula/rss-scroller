@@ -124,6 +124,26 @@ enum LiveAuditLoader {
         store.lastSyncDate = Date()
 
         let screen = (ProcessInfo.processInfo.environment["RSS_AUDIT_SCREEN"] ?? "").lowercased()
+        if screen == "overview-2" || screen == "overview-4" || screen == "overview-6" {
+            let targetCount = Int(screen.split(separator: "-").last ?? "4") ?? 4
+            // Pick diverse real entries across feeds (preferring rich content with images)
+            var picked: [RSSEntry] = []
+            var seenFeeds: Set<Int> = []
+            for e in store.entries where !e.isXCluster && !seenFeeds.contains(e.feedId) {
+                picked.append(e)
+                seenFeeds.insert(e.feedId)
+                if picked.count >= targetCount { break }
+            }
+            if picked.count < targetCount {
+                let ids = Set(picked.map(\.id))
+                for e in store.entries where !ids.contains(e.id) {
+                    picked.append(e)
+                    if picked.count >= targetCount { break }
+                }
+            }
+            store.entries = picked
+        }
+
         let metricsURL = URL(fileURLWithPath: rawPath)
             .deletingLastPathComponent()
             .appendingPathComponent("duo-audit-metrics.json")
@@ -136,6 +156,8 @@ enum LiveAuditLoader {
             store.isDrawerOpen = true
         } else if screen == "condensed" {
             store.debugInitialPage = 1
+        } else if screen == "overview-2" || screen == "overview-4" || screen == "overview-6" {
+            store.debugInitialPage = 0
         } else if !screen.isEmpty && screen != "stream" {
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(350))
@@ -315,7 +337,7 @@ enum LiveAuditLoader {
             finished = true
             displayLink?.invalidate()
             displayLink = nil
-            store?.debugInitialPage = nil
+            store?.debugInitialPage = 0
 
             let count = frameDurationsMs.count
             let totalMs = frameDurationsMs.reduce(0, +)

@@ -20,6 +20,7 @@ struct PagedStackFeedView: View {
         let entries: [RSSEntry]
         let slices: [PageChunker.SectionSlice]
         let magazineCover: PageChunker.MagazineCoverSplit?
+        let adaptivePanels: [RSSEntry]?
 
         var primarySlice: PageChunker.SectionSlice? { slices.first }
         var isCondensed: Bool { slices.count > 1 }
@@ -50,13 +51,21 @@ struct PagedStackFeedView: View {
             )
 
             let units: [PagedUnit] = {
-                if shouldGroupBySource {
+                if entries.count >= 1 && entries.count <= 6 && (viewMode == .magazine || viewMode == .cards) {
+                    return [PagedUnit(
+                        entries: entries,
+                        slices: [],
+                        magazineCover: nil,
+                        adaptivePanels: entries
+                    )]
+                } else if shouldGroupBySource {
                     var built: [PagedUnit] = []
                     if hasMagazineCover {
                         built.append(PagedUnit(
                             entries: magazineCover.allCoverEntries,
                             slices: [],
-                            magazineCover: magazineCover
+                            magazineCover: magazineCover,
+                            adaptivePanels: nil
                         ))
                     }
                     let sections = PageChunker.groupIntoSections(
@@ -81,7 +90,8 @@ struct PagedStackFeedView: View {
                         built.append(PagedUnit(
                             entries: packed.entries,
                             slices: packed.slices,
-                            magazineCover: nil
+                            magazineCover: nil,
+                            adaptivePanels: nil
                         ))
                     }
                     return built
@@ -98,7 +108,8 @@ struct PagedStackFeedView: View {
                         PagedUnit(
                             entries: pageEntries,
                             slices: [],
-                            magazineCover: (hasMagazineCover && idx == 0) ? magazineCover : nil
+                            magazineCover: (hasMagazineCover && idx == 0) ? magazineCover : nil,
+                            adaptivePanels: nil
                         )
                     }
                 }
@@ -288,7 +299,17 @@ private struct PagedStackViewport: View {
         let items = unit.entries
         let isWide = width >= 680
         VStack(alignment: .leading, spacing: 0) {
-            if let magazineCover = unit.magazineCover {
+            if let panels = unit.adaptivePanels {
+                AdaptiveOverviewPanelsView(
+                    entries: panels,
+                    availableHeight: height - 4,
+                    availableWidth: width,
+                    hasFooterStrip: store.currentDestination != .readLater,
+                    headerLabel: store.currentDestination == .today ? "TOP STORIES" : "OVERVIEW",
+                    onTap: onOpenArticle,
+                    onDigDeeper: { store.deepDiveEntry = $0 }
+                )
+            } else if let magazineCover = unit.magazineCover {
                 MagazineCoverView(
                     cover: magazineCover,
                     availableHeight: height - (totalPages > 1 ? 54 : 12),

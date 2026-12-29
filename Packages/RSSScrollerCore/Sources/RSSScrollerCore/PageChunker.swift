@@ -496,4 +496,193 @@ public enum PageChunker {
 
         return buckets.map { PackedSectionPage(slices: $0.slices) }
     }
+
+    // MARK: - Dynamic Big Panels for Small Overviews (1–6 Stories)
+
+    public struct OverviewPanelLayout: Equatable, Sendable {
+        public let count: Int
+        public let isWide: Bool
+        public let hasFullWidthLead: Bool
+        public let gridColumns: Int
+        public let spacing: Double
+        public let leadHeight: Double
+        public let cardHeight: Double
+        public let leadSummaryLines: Int
+        public let cardSummaryLines: Int
+        public let leadTitleLines: Int
+        public let cardTitleLines: Int
+        public let usesTopHeroImage: Bool
+
+        public init(
+            count: Int,
+            isWide: Bool,
+            hasFullWidthLead: Bool,
+            gridColumns: Int,
+            spacing: Double,
+            leadHeight: Double,
+            cardHeight: Double,
+            leadSummaryLines: Int,
+            cardSummaryLines: Int,
+            leadTitleLines: Int,
+            cardTitleLines: Int,
+            usesTopHeroImage: Bool
+        ) {
+            self.count = count
+            self.isWide = isWide
+            self.hasFullWidthLead = hasFullWidthLead
+            self.gridColumns = gridColumns
+            self.spacing = spacing
+            self.leadHeight = leadHeight
+            self.cardHeight = cardHeight
+            self.leadSummaryLines = leadSummaryLines
+            self.cardSummaryLines = cardSummaryLines
+            self.leadTitleLines = leadTitleLines
+            self.cardTitleLines = cardTitleLines
+            self.usesTopHeroImage = usesTopHeroImage
+        }
+    }
+
+    /// Computes exact non-overflowing panel geometry when an overview contains 1–6 stories,
+    /// scaling panel heights and summary line counts dynamically so stories fill the screen.
+    public static func overviewPanelLayout(
+        count: Int,
+        viewportWidth: Double,
+        viewportHeight: Double,
+        hasFooterStrip: Bool = true
+    ) -> OverviewPanelLayout {
+        let clampedCount = max(1, min(6, count))
+        let isWide = viewportWidth >= 480.0
+        let spacing = viewportWidth < 385.0 ? 7.0 : 10.0
+
+        let headerReserve = 24.0
+        let verticalPad = 14.0
+        let footerReserve = hasFooterStrip ? 34.0 : 6.0
+        let usable = max(240.0, viewportHeight - headerReserve - verticalPad - footerReserve)
+
+        var hasFullWidthLead = false
+        var gridColumns = 1
+        var leadHeight = 0.0
+        var cardHeight = 0.0
+        var leadSummaryLines = 3
+        var cardSummaryLines = 2
+        var leadTitleLines = 3
+        var cardTitleLines = 2
+
+        switch clampedCount {
+        case 1:
+            gridColumns = 1
+            leadHeight = min(760.0, usable)
+            cardHeight = leadHeight
+            leadSummaryLines = 7
+            cardSummaryLines = 7
+            leadTitleLines = 4
+            cardTitleLines = 4
+
+        case 2:
+            if viewportWidth >= 780.0 {
+                gridColumns = 2
+                cardHeight = min(680.0, usable)
+                cardSummaryLines = 6
+                cardTitleLines = 4
+            } else {
+                gridColumns = 1
+                cardHeight = floor((usable - spacing) / 2.0)
+                cardSummaryLines = cardHeight >= 210.0 ? 4 : 3
+                cardTitleLines = 3
+            }
+            leadHeight = cardHeight
+            leadSummaryLines = cardSummaryLines
+            leadTitleLines = cardTitleLines
+
+        case 3:
+            if isWide {
+                hasFullWidthLead = true
+                gridColumns = 2
+                leadHeight = floor((usable - spacing) * 0.46)
+                cardHeight = floor((usable - spacing) - leadHeight)
+                leadSummaryLines = 3
+                cardSummaryLines = 3
+                leadTitleLines = 3
+                cardTitleLines = 3
+            } else {
+                gridColumns = 1
+                cardHeight = floor((usable - spacing * 2.0) / 3.0)
+                leadHeight = cardHeight
+                cardSummaryLines = cardHeight >= 150.0 ? 3 : 2
+                leadSummaryLines = cardSummaryLines
+                cardTitleLines = 2
+                leadTitleLines = 2
+            }
+
+        case 4:
+            if isWide {
+                gridColumns = 2
+                cardHeight = floor((usable - spacing) / 2.0)
+                cardSummaryLines = cardHeight >= 210.0 ? 4 : 3
+                cardTitleLines = 3
+            } else {
+                gridColumns = 1
+                cardHeight = floor((usable - spacing * 3.0) / 4.0)
+                cardSummaryLines = 2
+                cardTitleLines = 2
+            }
+            leadHeight = cardHeight
+            leadSummaryLines = cardSummaryLines
+            leadTitleLines = cardTitleLines
+
+        case 5:
+            hasFullWidthLead = true
+            if isWide {
+                gridColumns = 2
+                leadHeight = floor((usable - spacing * 2.0) * 0.36)
+                cardHeight = floor((usable - spacing * 2.0 - leadHeight) / 2.0)
+                leadSummaryLines = 3
+                cardSummaryLines = 2
+                leadTitleLines = 3
+                cardTitleLines = 2
+            } else {
+                gridColumns = 1
+                leadHeight = floor((usable - spacing * 4.0) * 0.27)
+                cardHeight = floor((usable - spacing * 4.0 - leadHeight) / 4.0)
+                leadSummaryLines = 2
+                cardSummaryLines = cardHeight >= 86.0 ? 2 : 1
+                leadTitleLines = 2
+                cardTitleLines = 2
+            }
+
+        default: // 6
+            if isWide {
+                gridColumns = viewportWidth >= 820.0 ? 3 : 2
+                let rows = ceil(6.0 / Double(gridColumns))
+                cardHeight = floor((usable - spacing * (rows - 1.0)) / rows)
+                cardSummaryLines = cardHeight >= 190.0 ? 3 : 2
+                cardTitleLines = 2
+            } else {
+                gridColumns = 1
+                cardHeight = floor((usable - spacing * 5.0) / 6.0)
+                cardSummaryLines = cardHeight >= 84.0 ? 2 : 1
+                cardTitleLines = cardHeight >= 90.0 ? 2 : 1
+            }
+            leadHeight = cardHeight
+            leadSummaryLines = cardSummaryLines
+            leadTitleLines = cardTitleLines
+        }
+
+        let usesTopHeroImage = clampedCount <= 2 || cardHeight >= 195.0 || (isWide && cardHeight >= 185.0)
+
+        return OverviewPanelLayout(
+            count: clampedCount,
+            isWide: isWide,
+            hasFullWidthLead: hasFullWidthLead,
+            gridColumns: gridColumns,
+            spacing: spacing,
+            leadHeight: max(72.0, leadHeight),
+            cardHeight: max(68.0, cardHeight),
+            leadSummaryLines: leadSummaryLines,
+            cardSummaryLines: cardSummaryLines,
+            leadTitleLines: leadTitleLines,
+            cardTitleLines: cardTitleLines,
+            usesTopHeroImage: usesTopHeroImage
+        )
+    }
 }

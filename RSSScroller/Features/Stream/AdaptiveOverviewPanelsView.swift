@@ -1,0 +1,464 @@
+import RSSScrollerCore
+import SwiftUI
+
+/// Renders dynamically sized big editorial panels with rich summaries whenever an overview
+/// contains 1–6 stories, filling the viewport cleanly instead of leaving sparse rows.
+struct AdaptiveOverviewPanelsView: View {
+    let entries: [RSSEntry]
+    var availableHeight: CGFloat? = nil
+    var availableWidth: CGFloat? = nil
+    var hasFooterStrip: Bool = true
+    var headerLabel: String = "OVERVIEW"
+    let onTap: (RSSEntry) -> Void
+    let onDigDeeper: (RSSEntry) -> Void
+
+    @Environment(ScrollerStore.self) private var store
+    @Environment(\.classicPalette) private var palette
+    @Environment(\.duoLayout) private var metrics
+
+    var body: some View {
+        let w = Double(availableWidth ?? CGFloat(metrics.width))
+        let h = Double(availableHeight ?? CGFloat(max(520, metrics.height - 140)))
+        let layout = PageChunker.overviewPanelLayout(
+            count: entries.count,
+            viewportWidth: w,
+            viewportHeight: h,
+            hasFooterStrip: hasFooterStrip
+        )
+        let isNarrow = w < 385.0
+        let sp = CGFloat(layout.spacing)
+
+        VStack(alignment: .leading, spacing: sp) {
+            headerStrip(isNarrow: isNarrow)
+
+            if layout.hasFullWidthLead, let lead = entries.first {
+                CoverSwipeCard(
+                    entry: lead,
+                    onTap: { onTap(lead) },
+                    onDigDeeper: { onDigDeeper(lead) }
+                ) {
+                    panelCard(
+                        lead,
+                        height: CGFloat(layout.leadHeight),
+                        titleLines: layout.leadTitleLines,
+                        summaryLines: layout.leadSummaryLines,
+                        useTopHero: true,
+                        isLead: true
+                    )
+                }
+
+                let rest = Array(entries.dropFirst())
+                if layout.gridColumns > 1 {
+                    let cols = Array(repeating: GridItem(.flexible(), spacing: sp), count: layout.gridColumns)
+                    LazyVGrid(columns: cols, spacing: sp) {
+                        ForEach(rest) { entry in
+                            CoverSwipeCard(
+                                entry: entry,
+                                onTap: { onTap(entry) },
+                                onDigDeeper: { onDigDeeper(entry) }
+                            ) {
+                                panelCard(
+                                    entry,
+                                    height: CGFloat(layout.cardHeight),
+                                    titleLines: layout.cardTitleLines,
+                                    summaryLines: layout.cardSummaryLines,
+                                    useTopHero: layout.usesTopHeroImage,
+                                    isLead: false
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    VStack(spacing: sp) {
+                        ForEach(rest) { entry in
+                            CoverSwipeCard(
+                                entry: entry,
+                                onTap: { onTap(entry) },
+                                onDigDeeper: { onDigDeeper(entry) }
+                            ) {
+                                panelCard(
+                                    entry,
+                                    height: CGFloat(layout.cardHeight),
+                                    titleLines: layout.cardTitleLines,
+                                    summaryLines: layout.cardSummaryLines,
+                                    useTopHero: false,
+                                    isLead: false
+                                )
+                            }
+                        }
+                    }
+                }
+            } else if layout.gridColumns > 1 {
+                let cols = Array(repeating: GridItem(.flexible(), spacing: sp), count: layout.gridColumns)
+                LazyVGrid(columns: cols, spacing: sp) {
+                    ForEach(entries) { entry in
+                        CoverSwipeCard(
+                            entry: entry,
+                            onTap: { onTap(entry) },
+                            onDigDeeper: { onDigDeeper(entry) }
+                        ) {
+                            panelCard(
+                                entry,
+                                height: CGFloat(layout.cardHeight),
+                                titleLines: layout.cardTitleLines,
+                                summaryLines: layout.cardSummaryLines,
+                                useTopHero: layout.usesTopHeroImage,
+                                isLead: entries.count <= 2
+                            )
+                        }
+                    }
+                }
+            } else {
+                VStack(spacing: sp) {
+                    ForEach(entries) { entry in
+                        CoverSwipeCard(
+                            entry: entry,
+                            onTap: { onTap(entry) },
+                            onDigDeeper: { onDigDeeper(entry) }
+                        ) {
+                            panelCard(
+                                entry,
+                                height: CGFloat(layout.cardHeight),
+                                titleLines: layout.cardTitleLines,
+                                summaryLines: layout.cardSummaryLines,
+                                useTopHero: layout.usesTopHeroImage,
+                                isLead: entries.count == 1
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, isNarrow ? 12 : 14)
+        .padding(.top, isNarrow ? 6 : 10)
+        .padding(.bottom, isNarrow ? 4 : 6)
+        .background(palette.background)
+        .clipped()
+    }
+
+    private func headerStrip(isNarrow: Bool) -> some View {
+        HStack(spacing: 8) {
+            Text(headerLabel)
+                .font(.system(size: 11, weight: .bold))
+                .tracking(0.95)
+                .foregroundStyle(palette.accent)
+            Text("\(entries.count) \(entries.count == 1 ? "story" : "stories")")
+                .font(.system(size: 10.5, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(palette.metadata)
+            Spacer()
+            Text(isNarrow ? "← source" : "← swipe panel for source")
+                .font(.system(size: 10.5, weight: .medium))
+                .foregroundStyle(palette.metadata)
+        }
+    }
+
+    private func summaryText(for entry: RSSEntry, maxLength: Int) -> String {
+        if let vid = entry.youtubeVideoID,
+           let yt = store.youtubeSummaries[vid]?.summary,
+           !yt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return yt
+        }
+        let editorial = HTMLContentParser.extractEditorialSummary(
+            html: entry.content,
+            title: entry.title,
+            maxLength: maxLength
+        )
+        if !editorial.isEmpty { return editorial }
+
+        if let reason = store.triageScores[entry.id]?.reason,
+           !reason.isEmpty,
+           !reason.localizedCaseInsensitiveContains("snapshot") {
+            return reason
+        }
+        if let host = entry.displayHost, !host.isEmpty {
+            return "Discussion on \(entry.sourceTitle) · \(host)"
+        }
+        return "\(entry.effectiveReadingTimeMinutes) min read on \(entry.sourceTitle)"
+    }
+
+    @ViewBuilder
+    private func panelCard(
+        _ entry: RSSEntry,
+        height: CGFloat,
+        titleLines: Int,
+        summaryLines: Int,
+        useTopHero: Bool,
+        isLead: Bool
+    ) -> some View {
+        let cluster = store.preferences.dedupeEnabled ? store.cluster(containing: entry.id) : nil
+        let ytSummary = entry.youtubeVideoID.flatMap { store.youtubeSummaries[$0] }
+        let mediaURL = store.heroImageURL(for: entry)
+        let prediction = store.triageScores[entry.id]
+        let summaryBudget = max(240, max(summaryLines, Int(height / 24)) * 88)
+        let summary = summaryText(for: entry, maxLength: summaryBudget)
+
+        Group {
+            if useTopHero {
+                showcasePanel(
+                    entry: entry,
+                    height: height,
+                    titleLines: titleLines,
+                    summaryLines: summaryLines,
+                    summary: summary,
+                    mediaURL: mediaURL,
+                    cluster: cluster,
+                    ytSummary: ytSummary,
+                    prediction: prediction,
+                    isLead: isLead
+                )
+            } else {
+                horizontalPanel(
+                    entry: entry,
+                    height: height,
+                    titleLines: titleLines,
+                    summaryLines: summaryLines,
+                    summary: summary,
+                    mediaURL: mediaURL,
+                    cluster: cluster,
+                    ytSummary: ytSummary
+                )
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: height)
+        .background(palette.cardBackground)
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(palette.hairline.opacity(0.95), lineWidth: 0.75)
+        }
+        .opacity(entry.isUnread ? 1.0 : 0.78)
+    }
+
+    private func showcasePanel(
+        entry: RSSEntry,
+        height: CGFloat,
+        titleLines: Int,
+        summaryLines: Int,
+        summary: String,
+        mediaURL: URL?,
+        cluster: StoryCluster?,
+        ytSummary: YouTubeSummary?,
+        prediction: TriagePrediction?,
+        isLead: Bool
+    ) -> some View {
+        let imageHeight: CGFloat = mediaURL != nil
+            ? min(height * 0.44, max(76, height - (isLead ? 126 : 112)))
+            : 0
+        let headlineSize: CGFloat = isLead && height >= 260 ? 19 : (height >= 210 ? 16.5 : 14.5)
+        let summarySize: CGFloat = height >= 260 ? 14 : (height >= 200 ? 13 : 12.25)
+        let remainingForSummary = height - imageHeight - 108 - (CGFloat(titleLines) * headlineSize * 0.9)
+        let dynamicSummaryLines = max(summaryLines, Int(floor(max(40, remainingForSummary) / (summarySize * 1.38))))
+
+        return VStack(alignment: .leading, spacing: 0) {
+            if let mediaURL {
+                Color.clear
+                    .frame(maxWidth: .infinity)
+                    .frame(height: imageHeight)
+                    .overlay {
+                        CachedAsyncImage(url: mediaURL, contentMode: .fill, cornerRadius: 0)
+                            .allowsHitTesting(false)
+                    }
+                    .overlay(alignment: .bottom) {
+                        LinearGradient(
+                            colors: [Color.clear, Color.black.opacity(0.32)],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
+                    .overlay(alignment: .topLeading) {
+                        HStack(spacing: 6) {
+                            if (prediction?.score ?? 0) >= 75 && isLead {
+                                Text("MUST READ")
+                                    .font(.system(size: 9, weight: .heavy))
+                                    .tracking(0.6)
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 3)
+                                    .background(palette.accent, in: Capsule())
+                            }
+                            if let cluster, cluster.memberIds.count >= 2 {
+                                Text("\(cluster.memberIds.count) sources")
+                                    .font(.system(size: 9, weight: .bold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 2.5)
+                                    .background(Color.black.opacity(0.6), in: Capsule())
+                            }
+                            Spacer()
+                            if let dur = ytSummary?.durationLabel {
+                                Text(dur)
+                                    .font(.system(size: 9, weight: .bold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 4))
+                            }
+                        }
+                        .padding(8)
+                    }
+                    .clipped()
+            } else {
+                LinearGradient(
+                    colors: [palette.accent, palette.accent.opacity(0.38)],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+                .frame(height: 3.5)
+                .frame(maxWidth: .infinity)
+            }
+
+            VStack(alignment: .leading, spacing: height >= 200 ? 6 : 4) {
+                HStack(spacing: 5) {
+                    FeedFaviconView(feedId: entry.feedId, fallbackTitle: entry.sourceTitle, size: 13)
+                    Text(entry.sourceTitle.uppercased())
+                        .font(.system(size: 9.5, weight: .bold))
+                        .tracking(0.4)
+                        .foregroundStyle(entry.isUnread ? palette.accent : palette.metadata)
+                        .lineLimit(1)
+                    Text("· \(entry.relativeAgeString())")
+                        .font(.system(size: 9.5, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.metadata)
+                    if !entry.isYouTubeVideo {
+                        Text("· \(entry.effectiveReadingTimeMinutes)m")
+                            .font(.system(size: 9.5, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(palette.metadata)
+                    }
+                    Spacer(minLength: 0)
+                    if entry.starred {
+                        Image(systemName: "bookmark.fill")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(palette.accent)
+                    }
+                }
+
+                Text(entry.title)
+                    .font(.system(size: headlineSize, weight: .bold))
+                    .foregroundStyle(entry.isUnread ? palette.titleUnread : palette.titleRead)
+                    .lineLimit(titleLines)
+                    .minimumScaleFactor(0.86)
+                    .truncationMode(.tail)
+
+                if !summary.isEmpty {
+                    Text(summary)
+                        .font(.system(size: summarySize))
+                        .foregroundStyle(palette.snippet)
+                        .lineSpacing(height >= 220 ? 2.5 : 1.5)
+                        .lineLimit(dynamicSummaryLines)
+                        .truncationMode(.tail)
+                }
+
+                Spacer(minLength: 0)
+
+                if height >= 240,
+                   let reason = prediction?.reason,
+                   !reason.isEmpty,
+                   !reason.localizedCaseInsensitiveContains("snapshot"),
+                   reason != summary {
+                    Text(reason)
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(palette.accent)
+                        .lineLimit(1)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(palette.accentSoft, in: Capsule())
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, height >= 200 ? 10 : 8)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+    }
+
+    private func horizontalPanel(
+        entry: RSSEntry,
+        height: CGFloat,
+        titleLines: Int,
+        summaryLines: Int,
+        summary: String,
+        mediaURL: URL?,
+        cluster: StoryCluster?,
+        ytSummary: YouTubeSummary?
+    ) -> some View {
+        let isUltraCompact = height < 90
+        let thumbDim = min(74, max(46, height - (isUltraCompact ? 16 : 22)))
+
+        return HStack(alignment: .center, spacing: 10) {
+            VStack(alignment: .leading, spacing: isUltraCompact ? 2 : 3.5) {
+                HStack(spacing: 4) {
+                    if entry.isUnread {
+                        Circle()
+                            .fill(palette.accent)
+                            .frame(width: 5, height: 5)
+                    }
+                    Text(entry.sourceTitle.uppercased())
+                        .font(.system(size: isUltraCompact ? 9 : 9.5, weight: .bold))
+                        .tracking(0.35)
+                        .foregroundStyle(entry.isUnread ? palette.accent : palette.metadata)
+                        .lineLimit(1)
+                    Text("· \(entry.relativeAgeString())")
+                        .font(.system(size: isUltraCompact ? 9 : 9.5))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.metadata)
+                    if let cluster, cluster.memberIds.count >= 2 {
+                        Text("· \(cluster.memberIds.count)")
+                            .font(.system(size: 9, weight: .bold))
+                            .monospacedDigit()
+                            .foregroundStyle(palette.badgeText)
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(palette.badgeBackground, in: Capsule())
+                    }
+                    Spacer(minLength: 0)
+                }
+
+                Text(entry.title)
+                    .font(.system(size: isUltraCompact ? 12.25 : 13.5, weight: .bold))
+                    .foregroundStyle(entry.isUnread ? palette.titleUnread : palette.titleRead)
+                    .lineLimit(titleLines)
+                    .minimumScaleFactor(0.88)
+                    .truncationMode(.tail)
+
+                if !summary.isEmpty && summaryLines > 0 {
+                    let dynamicHorizSummaryLines = max(summaryLines, Int(floor(max(18, height - 48 - CGFloat(titleLines) * 16.5) / 15.5)))
+                    Text(summary)
+                        .font(.system(size: isUltraCompact ? 11 : 12))
+                        .foregroundStyle(palette.snippet)
+                        .lineLimit(isUltraCompact ? summaryLines : dynamicHorizSummaryLines)
+                        .truncationMode(.tail)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if let mediaURL {
+                Color.clear
+                    .frame(width: thumbDim, height: thumbDim)
+                    .overlay {
+                        CachedAsyncImage(url: mediaURL, contentMode: .fill, cornerRadius: 8)
+                            .allowsHitTesting(false)
+                    }
+                    .overlay(alignment: .bottomTrailing) {
+                        if let dur = ytSummary?.durationLabel {
+                            Text(dur)
+                                .font(.system(size: 8.5, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 3)
+                                .padding(.vertical, 1)
+                                .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 3))
+                                .padding(2)
+                        }
+                    }
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, isUltraCompact ? 5 : 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+    }
+}

@@ -214,6 +214,66 @@ public enum HTMLContentParser {
         return result
     }
 
+    /// Extracts a richer multi-sentence editorial summary for large overview panels (1–6 stories).
+    /// Strips redundant leading title repetition and prefers clean sentence boundaries.
+    public static func extractEditorialSummary(
+        html: String,
+        title: String = "",
+        maxLength: Int = 360
+    ) -> String {
+        var cleaned = extractPlainTextSnippet(html: html, maxLength: max(maxLength + 120, 600))
+        if cleaned.isEmpty { return "" }
+
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedTitle.isEmpty {
+            let normTitle = trimmedTitle
+                .trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))
+                .lowercased()
+            let lowerCleaned = cleaned.lowercased()
+            if !normTitle.isEmpty, lowerCleaned.hasPrefix(normTitle) {
+                let startIdx = cleaned.index(cleaned.startIndex, offsetBy: min(trimmedTitle.count, cleaned.count))
+                let after = cleaned[startIdx...]
+                    .trimmingCharacters(in: CharacterSet(charactersIn: ":—–-·|. ").union(.whitespacesAndNewlines))
+                if !after.isEmpty {
+                    cleaned = after
+                }
+            }
+        }
+
+        if maxLength <= 0 || cleaned.count <= maxLength {
+            return cleaned
+        }
+
+        let cutoff = cleaned.index(cleaned.startIndex, offsetBy: maxLength)
+        let prefix = String(cleaned[..<cutoff])
+
+        // Prefer ending cleanly on a sentence boundary in the second half of the budget.
+        let minBoundaryOffset = maxLength / 2
+        var bestSentenceEnd: String.Index?
+        for marker in [". ", "! ", "? "] {
+            if let range = prefix.range(of: marker, options: .backwards) {
+                let dist = prefix.distance(from: prefix.startIndex, to: range.lowerBound)
+                if dist >= minBoundaryOffset {
+                    if let existing = bestSentenceEnd {
+                        if range.lowerBound > existing { bestSentenceEnd = range.lowerBound }
+                    } else {
+                        bestSentenceEnd = range.lowerBound
+                    }
+                }
+            }
+        }
+        if let end = bestSentenceEnd {
+            let endInclusive = prefix.index(after: end)
+            return String(prefix[..<endInclusive]).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+
+        if let lastSpace = prefix.lastIndex(of: " "),
+           prefix.distance(from: prefix.startIndex, to: lastSpace) > minBoundaryOffset {
+            return String(prefix[..<lastSpace]).trimmingCharacters(in: .punctuationCharacters.union(.whitespaces)) + "…"
+        }
+        return prefix.trimmingCharacters(in: .whitespaces) + "…"
+    }
+
     public static func parseArticleBlocks(html: String, baseURL: URL? = nil) -> [ArticleBlock] {
         guard !html.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         let key = cacheKey(prefix: baseURL?.absoluteString ?? "", html: html)

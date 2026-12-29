@@ -470,7 +470,7 @@ struct MagazineCoverView: View {
 
 /// Wraps a cover card with a left-only swipe gesture to dig deeper into its source & cluster
 /// without interfering with vertical page flipping or drawer swipes.
-private struct CoverSwipeCard<Content: View>: View {
+struct CoverSwipeCard<Content: View>: View {
     let entry: RSSEntry
     let onTap: () -> Void
     let onDigDeeper: () -> Void

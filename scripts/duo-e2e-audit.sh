@@ -151,7 +151,7 @@ else
   exit 1
 fi
 
-duo_screens=(condensed drawer triage article hn ask-hn x-post settings)
+duo_screens=(condensed overview-2 overview-6 drawer triage article hn ask-hn x-post settings)
 for i in "${!duo_screens[@]}"; do
   s="${duo_screens[$i]}"
   num=$(printf "%02d" $((i + 2)))
@@ -185,10 +185,10 @@ print(cands[0][1] if cands else "")
   IPAD_DATA_DIR="$(xcrun simctl get_app_container "$IPAD_UDID" "$BUNDLE_ID" data)"
   IPAD_SNAPSHOT="${IPAD_DATA_DIR}/tmp/duo-live-snapshot.json"
   cp "$SNAPSHOT_PATH" "$IPAD_SNAPSHOT"
-  ipad_screens=(stream condensed hn)
+  ipad_screens=(stream overview-2 overview-6 condensed hn)
   for i in "${!ipad_screens[@]}"; do
     s="${ipad_screens[$i]}"
-    num=$(printf "%02d" $((i + 10)))
+    num=$(printf "%02d" $((i + 12)))
     capture_screen "$IPAD_UDID" "$IPAD_SNAPSHOT" "$s" "${OUT_DIR}/${num}-ipad11-${s}.png" "" "3.0" "0"
   done
   xcrun simctl terminate "$IPAD_UDID" "$BUNDLE_ID" 2>/dev/null || true

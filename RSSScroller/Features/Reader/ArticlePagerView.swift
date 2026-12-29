@@ -15,6 +15,12 @@ struct ArticlePagerView: View {
     @State private var followNotice: String?
     @State private var videoSeekSeconds: Int? = nil
     @State private var markReadTask: Task<Void, Never>? = nil
+    #if os(iOS)
+    @State private var swipeBackOffset: CGFloat = 0
+    @State private var isSwipingBack: Bool = false
+    @State private var swipeBackBaselineX: CGFloat = 0
+    @State private var swipeBackThresholdFired: Bool = false
+    #endif
 
     private struct AskContext: Identifiable {
         let id = UUID()
@@ -49,82 +55,40 @@ struct ArticlePagerView: View {
 
             VStack(spacing: 0) {
                 if chromeVisible && !hasSystemVerticalBar { topBar }
-                if !entries.isEmpty {
+                if let entry = currentEntry {
                     #if os(iOS)
-                    TabView(selection: $selectedID) {
-                        ForEach(entries) { entry in
-                            Group {
-                                if let vid = entry.youtubeVideoID {
-                                    YouTubeReaderView(
-                                        entry: entry,
-                                        videoID: vid,
-                                        externalSeekSeconds: entry.id == selectedID ? $videoSeekSeconds : nil
-                                    ) {
-                                        askTarget = AskContext(entry: entry, passage: "")
-                                    }
-                                } else if let discussion = DiscussionDetector.detect(entry: entry) {
-                                    DiscussionReaderView(
-                                        entry: entry,
-                                        target: discussion,
-                                        onTapContent: {
-                                            withAnimation(.easeInOut(duration: 0.2)) {
-                                                chromeVisible.toggle()
-                                            }
-                                        },
-                                        onAskPassage: { passage in
-                                            askTarget = AskContext(entry: entry, passage: passage)
-                                        }
-                                    )
-                                } else {
-                                    ArticleDetailView(
-                                        entry: entry,
-                                        onTapContent: {
-                                            withAnimation(.easeInOut(duration: 0.2)) {
-                                                chromeVisible.toggle()
-                                            }
-                                        },
-                                        onAskPassage: { passage in
-                                            askTarget = AskContext(entry: entry, passage: passage)
-                                        }
-                                    )
-                                }
+                    ZStack(alignment: .leading) {
+                        if swipeBackOffset > 8 {
+                            HStack(spacing: 6) {
+                                Image(systemName: "chevron.left")
+                                    .font(.system(size: 13, weight: .bold))
+                                Text("Overview")
+                                    .font(.system(size: 12.5, weight: .semibold))
                             }
-                            .tag(entry.id)
+                            .foregroundStyle(swipeBackOffset >= 84 ? .white : palette.titleUnread)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(
+                                swipeBackOffset >= 84 ? palette.accent : palette.elevatedBackground,
+                                in: Capsule()
+                            )
+                            .padding(.leading, 14)
+                            .opacity(min(1.0, Double(swipeBackOffset) / 64.0))
+                            .allowsHitTesting(false)
                         }
+
+                        readerBody(for: entry)
+                            .id(entry.id)
+                            .background(palette.background)
+                            .offset(x: swipeBackOffset)
+                            .shadow(color: .black.opacity(swipeBackOffset > 2 ? 0.25 : 0), radius: 12, x: -4)
                     }
-                    .tabViewStyle(.page(indexDisplayMode: .never))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .contentShape(Rectangle())
+                    .simultaneousGesture(swipeBackGesture)
                     #else
-                    if let entry = currentEntry {
-                        Group {
-                            if let vid = entry.youtubeVideoID {
-                                YouTubeReaderView(
-                                    entry: entry,
-                                    videoID: vid,
-                                    externalSeekSeconds: $videoSeekSeconds
-                                ) {
-                                    askTarget = AskContext(entry: entry, passage: "")
-                                }
-                            } else if let discussion = DiscussionDetector.detect(entry: entry) {
-                                DiscussionReaderView(
-                                    entry: entry,
-                                    target: discussion,
-                                    onTapContent: {},
-                                    onAskPassage: { passage in
-                                        askTarget = AskContext(entry: entry, passage: passage)
-                                    }
-                                )
-                            } else {
-                                ArticleDetailView(
-                                    entry: entry,
-                                    onTapContent: {},
-                                    onAskPassage: { passage in
-                                        askTarget = AskContext(entry: entry, passage: passage)
-                                    }
-                                )
-                            }
-                        }
+                    readerBody(for: entry)
                         .id(entry.id)
-                    }
                     #endif
                 }
 
@@ -160,6 +124,7 @@ struct ArticlePagerView: View {
         #endif
         .onAppear {
             selectedID = store.activeReaderEntryID ?? entries.first?.id ?? 0
+            scheduleMarkRead(for: selectedID)
         }
         .onDisappear {
             markReadTask?.cancel()
@@ -175,16 +140,7 @@ struct ArticlePagerView: View {
             store.activeReaderEntryID = newID
             chromeVisible = true
             videoSeekSeconds = nil
-            // Defer mark-read mutation slightly so horizontal page swipes stay 120Hz.
-            markReadTask?.cancel()
-            markReadTask = Task { @MainActor in
-                try? await Task.sleep(for: .milliseconds(350))
-                guard !Task.isCancelled else { return }
-                if let entry = store.allCachedEntriesByID[newID] ?? entries.first(where: { $0.id == newID }),
-                   entry.isUnread {
-                    store.setEntriesStatus([newID], status: .read, showUndo: false)
-                }
-            }
+            scheduleMarkRead(for: newID)
         }
         .sheet(item: $askTarget) { ctx in
             AskArticleSheet(
@@ -327,6 +283,23 @@ struct ArticlePagerView: View {
         } label: {
             Label("Dig Deeper into \(entry.sourceTitle)", systemImage: "arrow.right.circle")
         }
+        if entries.count > 1 {
+            Divider()
+            if currentIndex > 0 {
+                Button {
+                    selectedID = entries[currentIndex - 1].id
+                } label: {
+                    Label("Previous Story", systemImage: "chevron.up")
+                }
+            }
+            if currentIndex + 1 < entries.count {
+                Button {
+                    selectedID = entries[currentIndex + 1].id
+                } label: {
+                    Label("Next Story", systemImage: "chevron.down")
+                }
+            }
+        }
         if let url = URL(string: entry.url) {
             Divider()
             ShareLink(item: url, subject: Text(entry.title)) {
@@ -334,6 +307,117 @@ struct ArticlePagerView: View {
             }
         }
     }
+
+    @ViewBuilder
+    private func readerBody(for entry: RSSEntry) -> some View {
+        if let vid = entry.youtubeVideoID {
+            YouTubeReaderView(
+                entry: entry,
+                videoID: vid,
+                externalSeekSeconds: entry.id == selectedID ? $videoSeekSeconds : nil
+            ) {
+                askTarget = AskContext(entry: entry, passage: "")
+            }
+        } else if let discussion = DiscussionDetector.detect(entry: entry) {
+            DiscussionReaderView(
+                entry: entry,
+                target: discussion,
+                onTapContent: {
+                    #if os(iOS)
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        chromeVisible.toggle()
+                    }
+                    #endif
+                },
+                onAskPassage: { passage in
+                    askTarget = AskContext(entry: entry, passage: passage)
+                }
+            )
+        } else {
+            ArticleDetailView(
+                entry: entry,
+                onTapContent: {
+                    #if os(iOS)
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        chromeVisible.toggle()
+                    }
+                    #endif
+                },
+                onAskPassage: { passage in
+                    askTarget = AskContext(entry: entry, passage: passage)
+                }
+            )
+        }
+    }
+
+    private func scheduleMarkRead(for id: Int) {
+        markReadTask?.cancel()
+        markReadTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            if let entry = store.allCachedEntriesByID[id] ?? entries.first(where: { $0.id == id }),
+               entry.isUnread {
+                store.setEntriesStatus([id], status: .read, showUndo: false)
+            }
+        }
+    }
+
+    #if os(iOS)
+    private var swipeBackGesture: some Gesture {
+        DragGesture(minimumDistance: 14)
+            .onChanged { value in
+                let dx = value.translation.width
+                let dy = value.translation.height
+                if !isSwipingBack {
+                    guard dx > 0 && abs(dx) > abs(dy) * 1.4 else { return }
+                    isSwipingBack = true
+                    swipeBackBaselineX = dx
+                }
+                let adjusted = max(0, dx - swipeBackBaselineX)
+                swipeBackOffset = adjusted
+                if adjusted >= 84 && !swipeBackThresholdFired {
+                    Haptics.actionThreshold()
+                    swipeBackThresholdFired = true
+                } else if adjusted < 84 && swipeBackThresholdFired {
+                    swipeBackThresholdFired = false
+                }
+            }
+            .onEnded { value in
+                let wasSwiping = isSwipingBack
+                let adjusted = max(0, value.translation.width - swipeBackBaselineX)
+                let predictedDx = value.predictedEndTranslation.width - swipeBackBaselineX
+                let velocityX = value.velocity.width
+                isSwipingBack = false
+                swipeBackBaselineX = 0
+                swipeBackThresholdFired = false
+
+                guard wasSwiping else {
+                    if swipeBackOffset != 0 {
+                        withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 360, damping: 34)) {
+                            swipeBackOffset = 0
+                        }
+                    }
+                    return
+                }
+
+                if adjusted > 84 || predictedDx > 160 || velocityX > 650 {
+                    Haptics.pageSnap()
+                    withAnimation(.easeOut(duration: 0.16)) {
+                        swipeBackOffset = 420
+                    }
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(160))
+                        store.activeReaderEntryID = nil
+                        dismiss()
+                    }
+                } else {
+                    withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 360, damping: 34)) {
+                        swipeBackOffset = 0
+                    }
+                }
+            }
+    }
+    #endif
 
     private var topBar: some View {
         HStack {

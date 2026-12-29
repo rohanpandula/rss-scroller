@@ -402,4 +402,74 @@ extension PageChunkerTests {
         XCTAssertLessThan(cardPacked.count, 4)
         XCTAssertEqual(cardPacked.flatMap(\.entries).count, 4)
     }
+
+    func testOverviewPanelLayoutFitsViewportAndResizesMonotonically() {
+        let viewports: [(Double, Double)] = [
+            (352, 554),  // iPhone Duo Closed
+            (393, 720),  // Standard iPhone
+            (834, 1060)  // iPad Pro 11"
+        ]
+
+        for (w, h) in viewports {
+            let headerReserve = 24.0
+            let verticalPad = 14.0
+            let footerReserve = 34.0
+            let usable = h - headerReserve - verticalPad - footerReserve
+            var prevArea = Double.greatestFiniteMagnitude
+
+            for count in 1...6 {
+                let layout = PageChunker.overviewPanelLayout(
+                    count: count,
+                    viewportWidth: w,
+                    viewportHeight: h,
+                    hasFooterStrip: true
+                )
+                XCTAssertEqual(layout.count, count)
+                XCTAssertGreaterThan(layout.cardHeight, 0)
+                XCTAssertGreaterThan(layout.leadHeight, 0)
+                XCTAssertGreaterThanOrEqual(layout.cardSummaryLines, 1)
+
+                let totalHeight: Double
+                if layout.hasFullWidthLead {
+                    let rem = count - 1
+                    let rows = ceil(Double(rem) / Double(layout.gridColumns))
+                    totalHeight = layout.leadHeight + rows * layout.cardHeight + rows * layout.spacing
+                } else {
+                    let rows = ceil(Double(count) / Double(layout.gridColumns))
+                    totalHeight = rows * layout.cardHeight + (rows - 1.0) * layout.spacing
+                }
+                XCTAssertLessThanOrEqual(totalHeight, usable + 0.5, "Overflow for count=\(count) at \(w)x\(h)")
+
+                let totalArea: Double
+                if layout.hasFullWidthLead {
+                    totalArea = (w * layout.leadHeight) + Double(count - 1) * (w / Double(layout.gridColumns)) * layout.cardHeight
+                } else {
+                    totalArea = Double(count) * (w / Double(layout.gridColumns)) * layout.cardHeight
+                }
+                let avgArea = totalArea / Double(count)
+                XCTAssertLessThanOrEqual(avgArea, prevArea + 1.0, "Average panel area grew from \(count - 1) to \(count) at \(w)x\(h)")
+                prevArea = avgArea
+            }
+        }
+    }
+
+    func testExtractEditorialSummaryStripsTitleAndPrefersSentenceBoundary() {
+        let html = "<p>Apple ships new SwiftUI tools: Developers get faster previews and improved layout primitives. Memory usage also drops by 30% in large lists. Additional benchmarking details follow in the appendix.</p>"
+        let summary = HTMLContentParser.extractEditorialSummary(
+            html: html,
+            title: "Apple ships new SwiftUI tools",
+            maxLength: 120
+        )
+        XCTAssertFalse(summary.lowercased().hasPrefix("apple ships new swiftui tools"))
+        XCTAssertTrue(summary.hasPrefix("Developers get faster previews"))
+        XCTAssertTrue(summary.hasSuffix("."), "Expected clean sentence boundary, got: \(summary)")
+        XCTAssertLessThanOrEqual(summary.count, 120)
+
+        let entities = HTMLContentParser.extractEditorialSummary(
+            html: "<p>It&#x27;s a great release &amp; worth upgrading.</p>",
+            title: "Other Title",
+            maxLength: 200
+        )
+        XCTAssertEqual(entities, "It's a great release & worth upgrading.")
+    }
 }

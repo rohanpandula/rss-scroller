@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		13EFA9CE62548756FEDD7C95 /* AdaptiveOverviewPanelsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60E33CD3283C640EAD1883B7 /* AdaptiveOverviewPanelsView.swift */; };
 		154B41ECB32DE9C6C9894007 /* InlineReaderPaneView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2B94C3C4E48D3D8524246B66 /* InlineReaderPaneView.swift */; };
 		1D791A958946AF47DE158825 /* LiveAuditLoader.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC4370F26A703CA3D5B24FD9 /* LiveAuditLoader.swift */; };
 		353B88FA3B96D5EB52FC0F23 /* SmoothFeedView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F1A5841F64B1F59BDF0E579 /* SmoothFeedView.swift */; };
@@ -73,6 +74,7 @@
 		57F8D4CC7B79EA161C519D2A /* AddFeedView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AddFeedView.swift; sourceTree = "<group>"; };
 		5C15B1A2D5DEE4FA1363D5B4 /* AllDoneEmptyView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AllDoneEmptyView.swift; sourceTree = "<group>"; };
 		5D225A718A978666AE33F7D0 /* ClassicTheme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClassicTheme.swift; sourceTree = "<group>"; };
+		60E33CD3283C640EAD1883B7 /* AdaptiveOverviewPanelsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdaptiveOverviewPanelsView.swift; sourceTree = "<group>"; };
 		636EB82B47B7BA48BCDBC71E /* FollowedStoriesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FollowedStoriesView.swift; sourceTree = "<group>"; };
 		6373BAFFF7270F0CB81011C4 /* NotificationService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationService.swift; sourceTree = "<group>"; };
 		67511A617211EFED3415A6FA /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
@@ -288,6 +290,7 @@
 		FEB98232DEBD12B7A9134C74 /* Stream */ = {
 			isa = PBXGroup;
 			children = (
+				60E33CD3283C640EAD1883B7 /* AdaptiveOverviewPanelsView.swift */,
 				5C15B1A2D5DEE4FA1363D5B4 /* AllDoneEmptyView.swift */,
 				C2F430C295D13264094EC594 /* ArticleRowViews.swift */,
 				1961A7A7C4112D934CF7CC07 /* MagazineCoverView.swift */,
@@ -376,6 +379,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				13EFA9CE62548756FEDD7C95 /* AdaptiveOverviewPanelsView.swift in Sources */,
 				3D22FA97555470DCF061615B /* AddFeedView.swift in Sources */,
 				9947713915C6098BEB66F9C5 /* AllDoneEmptyView.swift in Sources */,
 				37C70E936209650251864DFA /* ArticleDetailView.swift in Sources */,

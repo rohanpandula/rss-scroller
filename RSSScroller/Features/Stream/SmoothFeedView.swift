@@ -42,7 +42,17 @@ struct SmoothFeedView: View {
 
         ScrollView {
             LazyVStack(spacing: 0) {
-                if hasMagazineCover {
+                if entries.count >= 1 && entries.count <= 6 && (viewMode == .magazine || viewMode == .cards) {
+                    AdaptiveOverviewPanelsView(
+                        entries: entries,
+                        availableHeight: nil,
+                        availableWidth: metrics.usesSplitReaderPane ? CGFloat(metrics.leftPaneWidth) : CGFloat(metrics.width),
+                        hasFooterStrip: store.currentDestination != .readLater,
+                        headerLabel: store.currentDestination == .today ? "TOP STORIES" : "OVERVIEW",
+                        onTap: onOpenArticle,
+                        onDigDeeper: { store.deepDiveEntry = $0 }
+                    )
+                } else if hasMagazineCover {
                     MagazineCoverView(
                         cover: magazineCover,
                         availableHeight: nil,
