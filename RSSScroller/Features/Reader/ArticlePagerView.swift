@@ -12,6 +12,7 @@ struct ArticlePagerView: View {
     @State private var showTypographyPopover: Bool = false
     @State private var askTarget: AskContext?
     @State private var deepDiveTarget: RSSEntry?
+    @State private var shareTarget: RSSEntry?
     @State private var followNotice: String?
     @State private var videoSeekSeconds: Int? = nil
     @State private var markReadTask: Task<Void, Never>? = nil
@@ -125,6 +126,15 @@ struct ArticlePagerView: View {
         .onAppear {
             selectedID = store.activeReaderEntryID ?? entries.first?.id ?? 0
             scheduleMarkRead(for: selectedID)
+            #if DEBUG
+            if store.debugShowShareSheet, let current = currentEntry {
+                store.debugShowShareSheet = false
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(300))
+                    shareTarget = current
+                }
+            }
+            #endif
         }
         .onDisappear {
             markReadTask?.cancel()
@@ -157,6 +167,16 @@ struct ArticlePagerView: View {
                 .environment(store)
                 .environment(\.classicPalette, palette)
                 .preferredColorScheme(palette.isDark ? .dark : .light)
+        }
+        .sheet(item: $shareTarget) { entry in
+            SharePostSheet(
+                entry: entry,
+                youtubeSummary: entry.youtubeVideoID.flatMap { store.youtubeSummaries[$0] }
+            ) { msg in
+                showNotice(msg)
+            }
+            .environment(\.classicPalette, palette)
+            .preferredColorScheme(palette.isDark ? .dark : .light)
         }
     }
 
@@ -224,7 +244,18 @@ struct ArticlePagerView: View {
         }
         .preferDuoVerticalBar()
 
-        if !entry.isYouTubeVideo && !entry.isXPost && DiscussionDetector.detect(entry: entry) == nil {
+        if entry.isXPost || entry.isXCluster {
+            ToolbarItem(placement: .bottomBar) {
+                Button {
+                    shareTarget = entry
+                } label: {
+                    Image(systemName: "square.and.arrow.up")
+                        .foregroundStyle(palette.titleUnread)
+                }
+                .accessibilityLabel("Share or copy all text")
+            }
+            .preferDuoVerticalBar()
+        } else if !entry.isYouTubeVideo && DiscussionDetector.detect(entry: entry) == nil {
             ToolbarItem(placement: .bottomBar) {
                 Button {
                     Task { _ = await store.fetchFullContent(for: entry.id) }
@@ -300,11 +331,11 @@ struct ArticlePagerView: View {
                 }
             }
         }
-        if let url = URL(string: entry.url) {
-            Divider()
-            ShareLink(item: url, subject: Text(entry.title)) {
-                Label("Share", systemImage: "square.and.arrow.up")
-            }
+        Divider()
+        Button {
+            shareTarget = entry
+        } label: {
+            Label("Share / Copy All Text…", systemImage: "square.and.arrow.up")
         }
     }
 

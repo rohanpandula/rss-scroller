@@ -13,6 +13,7 @@ struct InlineReaderPaneView: View {
 
     @State private var showTypographyPopover = false
     @State private var askContext: AskTarget?
+    @State private var shareTarget: RSSEntry?
     @State private var followNotice: String?
     @State private var videoSeekSeconds: Int? = nil
 
@@ -104,6 +105,20 @@ struct InlineReaderPaneView: View {
                 onSeekVideo: target.entry.isYouTubeVideo ? { sec in videoSeekSeconds = sec } : nil
             )
             .environment(store)
+            .environment(\.classicPalette, palette)
+            .preferredColorScheme(palette.isDark ? .dark : .light)
+        }
+        .sheet(item: $shareTarget) { entry in
+            SharePostSheet(
+                entry: entry,
+                youtubeSummary: entry.youtubeVideoID.flatMap { store.youtubeSummaries[$0] }
+            ) { msg in
+                Task {
+                    withAnimation { followNotice = msg }
+                    try? await Task.sleep(for: .seconds(2.2))
+                    withAnimation { followNotice = nil }
+                }
+            }
             .environment(\.classicPalette, palette)
             .preferredColorScheme(palette.isDark ? .dark : .light)
         }
@@ -262,11 +277,11 @@ struct InlineReaderPaneView: View {
                     } label: {
                         Label("Dig Deeper into \(entry.sourceTitle)", systemImage: "arrow.right.circle")
                     }
-                    if let url = URL(string: entry.url) {
-                        Divider()
-                        ShareLink(item: url, subject: Text(entry.title)) {
-                            Label("Share Article", systemImage: "square.and.arrow.up")
-                        }
+                    Divider()
+                    Button {
+                        shareTarget = entry
+                    } label: {
+                        Label("Share / Copy All Text…", systemImage: "square.and.arrow.up")
                     }
                 } label: {
                     Image(systemName: "ellipsis")

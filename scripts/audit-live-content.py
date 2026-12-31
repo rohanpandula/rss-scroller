@@ -108,6 +108,7 @@ if EXPORT:
 
     take_matching(lambda r: "hacker news" in str(r["feed_title"] or "").lower() and "ask hn" in str(r["title"] or "").lower(), limit=1)
     take_matching(lambda r: "hacker news" in str(r["feed_title"] or "").lower() and "ask hn" not in str(r["title"] or "").lower(), limit=3)
+    take_matching(lambda r: "voices:" in str(r["title"] or "").lower() or "<ul" in str(r["content_html"] or "").lower() and ("//x.com/" in str(r["url"] or "").lower() or "//twitter.com/" in str(r["url"] or "").lower()), limit=1)
     take_matching(lambda r: "//x.com/" in str(r["url"] or "").lower() or "//twitter.com/" in str(r["url"] or "").lower(), limit=3)
     take_matching(lambda r: "petapixel" in str(r["feed_title"] or "").lower(), limit=2)
     take_matching(lambda r: "the verge" in str(r["feed_title"] or "").lower(), limit=2)

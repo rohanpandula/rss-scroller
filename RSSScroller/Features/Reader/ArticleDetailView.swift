@@ -19,6 +19,8 @@ struct ArticleDetailView: View {
     @State private var didClickLink = false
     @State private var didHighlight = false
     @State private var highlightedBlockIndices: Set<Int> = []
+    @State private var showShareSheet = false
+    @State private var copyToast: String? = nil
 
     private var currentEntry: RSSEntry {
         store.allCachedEntriesByID[entry.id] ?? entry
@@ -98,6 +100,32 @@ struct ArticleDetailView: View {
             set: { lightboxURL = $0?.url }
         )) { wrapped in
             ImageLightboxView(url: wrapped.url)
+        }
+        .sheet(isPresented: $showShareSheet) {
+            SharePostSheet(
+                entry: currentEntry,
+                youtubeSummary: currentEntry.youtubeVideoID.flatMap { store.youtubeSummaries[$0] }
+            ) { message in
+                Task {
+                    withAnimation { copyToast = message }
+                    try? await Task.sleep(for: .seconds(2.2))
+                    withAnimation { copyToast = nil }
+                }
+            }
+            .environment(\.classicPalette, palette)
+            .preferredColorScheme(palette.isDark ? .dark : .light)
+        }
+        .overlay(alignment: .bottom) {
+            if let copyToast {
+                Text(copyToast)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .background(palette.accent, in: Capsule())
+                    .padding(.bottom, 16)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
         }
         .task(id: entry.id) {
             openedAt = Date()
@@ -578,6 +606,25 @@ struct ArticleDetailView: View {
                 .fill(palette.hairline)
                 .frame(height: 0.75)
                 .padding(.top, 8)
+
+            Button {
+                showShareSheet = true
+            } label: {
+                Label(
+                    currentEntry.isXCluster ? "Share / Copy All Text & Links" : "Share / Copy All Text",
+                    systemImage: "square.and.arrow.up"
+                )
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(palette.titleUnread)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 12)
+                .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(palette.hairline, lineWidth: 0.9)
+                }
+            }
+            .buttonStyle(.plain)
 
             if let url = URL(string: currentEntry.url) {
                 Button {

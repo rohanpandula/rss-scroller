@@ -122,6 +122,7 @@ final class ScrollerStore {
 
     #if DEBUG
     var debugInitialPage: Int? = nil
+    var debugShowShareSheet: Bool = false
 
     func seedDiscussionCache(_ thread: DiscussionThread, for target: DiscussionTarget) {
         let key = "\(target.kind.rawValue)-\(target.itemID)"

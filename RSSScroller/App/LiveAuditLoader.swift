@@ -186,6 +186,17 @@ enum LiveAuditLoader {
                         store.activeReaderEntries = ordered
                         store.activeReaderEntryID = entry.id
                     }
+                case "x-cluster":
+                    if let entry = ordered.first(where: { $0.isXCluster }) ?? ordered.first(where: { $0.isXPost }) {
+                        store.activeReaderEntries = ordered
+                        store.activeReaderEntryID = entry.id
+                    }
+                case "share-sheet":
+                    if let entry = ordered.first(where: { $0.isXCluster }) ?? ordered.first(where: { $0.isXPost }) ?? ordered.first {
+                        store.debugShowShareSheet = true
+                        store.activeReaderEntries = ordered
+                        store.activeReaderEntryID = entry.id
+                    }
                 default:
                     break
                 }

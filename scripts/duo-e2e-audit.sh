@@ -151,7 +151,7 @@ else
   exit 1
 fi
 
-duo_screens=(condensed overview-2 overview-6 drawer triage article hn ask-hn x-post settings)
+duo_screens=(condensed overview-2 overview-6 drawer triage article hn ask-hn x-post x-cluster share-sheet settings)
 for i in "${!duo_screens[@]}"; do
   s="${duo_screens[$i]}"
   num=$(printf "%02d" $((i + 2)))
