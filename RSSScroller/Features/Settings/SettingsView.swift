@@ -12,6 +12,7 @@ struct SettingsView: View {
     var body: some View {
         @Bindable var store = store
         NavigationStack {
+            ScrollViewReader { proxy in
             Form {
                 Section("Server & Sync") {
                     HStack {
@@ -156,11 +157,18 @@ struct SettingsView: View {
                             Text(family.label).tag(family)
                         }
                     }
-                    VStack(alignment: .leading) {
-                        Text("Font Size: \(Int(store.preferences.fontSize))pt")
-                        Slider(value: $store.preferences.fontSize, in: 13...24, step: 0.5)
-                            .tint(palette.accent)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Font Size: \(MagneticSliderMath.formattedPointSize(store.preferences.fontSize))")
+                        EditorialMagneticSlider(
+                            value: $store.preferences.fontSize,
+                            range: 13...24,
+                            step: 0.5,
+                            milestones: [14, 16, 18, 20, 22],
+                            label: "Font Size"
+                        )
                     }
+                    .padding(.vertical, 2)
+                    .id("appearance")
                     Picker("Line Spacing", selection: $store.preferences.lineSpacing) {
                         ForEach(LineSpacingMode.allCases) { mode in
                             Text(mode.label).tag(mode)
@@ -206,6 +214,19 @@ struct SettingsView: View {
                 }
             }
             .formStyle(.grouped)
+            #if DEBUG
+            .onAppear {
+                if ProcessInfo.processInfo.environment["RSS_AUDIT_SCREEN"] == "settings-appearance" {
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(150))
+                        withAnimation(nil) {
+                            proxy.scrollTo("appearance", anchor: .center)
+                        }
+                    }
+                }
+            }
+            #endif
+            }
             .navigationTitle("Settings")
             .inlineNavigationBarTitle()
             .toolbar {

@@ -112,12 +112,12 @@ struct AskArticleSheet: View {
                     }
 
                     if isAsking {
-                        HStack(spacing: 10) {
-                            ProgressView().tint(palette.accent)
-                            Text("Checking article and related feeds…")
-                                .font(.footnote)
-                                .foregroundStyle(palette.metadata)
-                        }
+                        DotMatrixLoader(
+                            label: "Checking article and related feeds…",
+                            dotSize: 3.5,
+                            spacing: 2.5,
+                            axis: .horizontal
+                        )
                         .padding(.vertical, 8)
                     }
 

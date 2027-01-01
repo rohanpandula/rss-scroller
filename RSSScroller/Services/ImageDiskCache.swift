@@ -100,6 +100,7 @@ struct CachedAsyncImage: View {
     let url: URL?
     var contentMode: ContentMode = .fill
     var cornerRadius: CGFloat = 0
+    var onImageSize: ((CGSize) -> Void)? = nil
 
     @Environment(\.classicPalette) private var palette
     @State private var loadedImage: PlatformImage?
@@ -126,6 +127,11 @@ struct CachedAsyncImage: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        .onAppear {
+            if let activeImage {
+                onImageSize?(activeImage.size)
+            }
+        }
         .task(id: url) {
             didFail = false
             loadedImage = nil
@@ -135,10 +141,12 @@ struct CachedAsyncImage: View {
             }
             if let mem = ImageDiskCache.shared.cachedImage(for: url) {
                 loadedImage = mem
+                onImageSize?(mem.size)
                 return
             }
             if let image = await ImageDiskCache.shared.image(for: url) {
                 loadedImage = image
+                onImageSize?(image.size)
             } else {
                 didFail = true
             }

@@ -158,13 +158,24 @@ enum LiveAuditLoader {
             store.debugInitialPage = 1
         } else if screen == "overview-2" || screen == "overview-4" || screen == "overview-6" {
             store.debugInitialPage = 0
+        } else if screen == "all-done" {
+            for id in store.allCachedEntriesByID.keys {
+                store.allCachedEntriesByID[id]?.status = .read
+            }
+            store.entries = []
+            store.isLoadingStream = false
+            store.streamLoadFailed = false
+        } else if screen == "loading" {
+            store.entries = []
+            store.isLoadingStream = true
+            store.streamLoadFailed = false
         } else if !screen.isEmpty && screen != "stream" {
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(350))
                 switch screen {
                 case "triage":
                     store.isShowingTriage = true
-                case "settings":
+                case "settings", "settings-appearance":
                     store.isShowingSettings = true
                 case "article":
                     if let entry = ordered.first(where: { !$0.isXPost && !$0.isYouTubeVideo && DiscussionDetector.detect(entry: $0) == nil }) ?? ordered.first {

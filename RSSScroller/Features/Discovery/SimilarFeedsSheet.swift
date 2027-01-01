@@ -33,12 +33,12 @@ struct SimilarFeedsSheet: View {
 
                 if isLoading {
                     Section {
-                        HStack(spacing: 10) {
-                            ProgressView().tint(palette.accent)
-                            Text("Finding and verifying live RSS feeds…")
-                                .font(.subheadline)
-                                .foregroundStyle(palette.metadata)
-                        }
+                        DotMatrixLoader(
+                            label: "Finding and verifying live RSS feeds…",
+                            dotSize: 3.5,
+                            spacing: 2.5,
+                            axis: .horizontal
+                        )
                         .padding(.vertical, 12)
                     }
                 } else if let errorMessage {

@@ -43,6 +43,7 @@ struct ServerSetupView: View {
                             .foregroundStyle(palette.snippet)
                     }
                     .padding(.top, 6)
+                    .editorialStagger(index: 0)
 
                     // Zero-typing QR code quick setup
                     VStack(alignment: .leading, spacing: 10) {
@@ -67,7 +68,7 @@ struct ServerSetupView: View {
                             .padding(.vertical, 14)
                             .background(palette.accent, in: RoundedRectangle(cornerRadius: 12))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(EditorialPrimaryCTAButtonStyle(cornerRadius: 12))
                         .disabled(store.isPairingInProgress || isTesting)
 
                         #if os(iOS)
@@ -98,6 +99,7 @@ struct ServerSetupView: View {
                                 .foregroundStyle(.red)
                         }
                     }
+                    .editorialStagger(index: 1)
 
                     HStack(spacing: 10) {
                         Rectangle().fill(palette.metadata.opacity(0.25)).frame(height: 1)
@@ -191,7 +193,7 @@ struct ServerSetupView: View {
                             .padding(.vertical, 14)
                             .background(palette.accent, in: RoundedRectangle(cornerRadius: 12))
                         }
-                        .buttonStyle(.plain)
+                        .buttonStyle(EditorialPrimaryCTAButtonStyle(cornerRadius: 12))
                         .disabled(isTesting || secret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
 
                         Button {

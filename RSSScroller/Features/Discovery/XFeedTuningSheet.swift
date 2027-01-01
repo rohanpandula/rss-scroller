@@ -102,7 +102,13 @@ struct XFeedTuningSheet: View {
                             }
                         }
                     } else if isLoading {
-                        ProgressView("Loading learned signals…")
+                        DotMatrixLoader(
+                            label: "Loading learned signals…",
+                            dotSize: 3.5,
+                            spacing: 2.5,
+                            axis: .horizontal
+                        )
+                        .padding(.vertical, 4)
                     } else {
                         Text("No learned X signals yet.")
                             .font(.footnote)

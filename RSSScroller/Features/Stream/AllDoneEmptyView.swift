@@ -22,6 +22,7 @@ struct AllDoneEmptyView: View {
                     .font(.system(size: 34, weight: .bold))
                     .foregroundStyle(palette.accent)
             }
+            .editorialStagger(index: 0)
 
             VStack(spacing: 6) {
                 Text(destination == .readLater ? "No Saved Stories" : "All Done!")
@@ -33,6 +34,7 @@ struct AllDoneEmptyView: View {
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 36)
             }
+            .editorialStagger(index: 1)
 
             VStack(spacing: 10) {
                 if destination != .readLater, let next = store.nextUnreadDestination() {
@@ -50,7 +52,7 @@ struct AllDoneEmptyView: View {
                         .padding(.vertical, 12)
                         .background(palette.accent, in: Capsule())
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(EditorialPrimaryCTAButtonStyle(isCapsule: true))
                 }
 
                 HStack(spacing: 14) {
@@ -67,6 +69,7 @@ struct AllDoneEmptyView: View {
                 }
                 .padding(.top, 4)
             }
+            .editorialStagger(index: 2)
 
             Spacer()
             Spacer()

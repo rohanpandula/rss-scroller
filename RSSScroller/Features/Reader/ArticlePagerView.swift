@@ -6,6 +6,7 @@ struct ArticlePagerView: View {
     @Environment(\.classicPalette) private var palette
     @Environment(\.hasSystemVerticalBar) private var hasSystemVerticalBar
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var selectedID: Int = 0
     @State private var chromeVisible: Bool = true
@@ -14,6 +15,7 @@ struct ArticlePagerView: View {
     @State private var deepDiveTarget: RSSEntry?
     @State private var shareTarget: RSSEntry?
     @State private var followNotice: String?
+    @State private var noticeTask: Task<Void, Never>? = nil
     @State private var videoSeekSeconds: Int? = nil
     @State private var markReadTask: Task<Void, Never>? = nil
     #if os(iOS)
@@ -102,6 +104,7 @@ struct ArticlePagerView: View {
                             .padding(.vertical, 8)
                             .background(palette.accent, in: Capsule())
                             .padding(.bottom, 8)
+                            .transition(ClassicMotion.toastTransition(reduceMotion: reduceMotion))
                     }
                     if let current = currentEntry, !hasSystemVerticalBar {
                         bottomBar(current)
@@ -139,6 +142,9 @@ struct ArticlePagerView: View {
         .onDisappear {
             markReadTask?.cancel()
             markReadTask = nil
+            noticeTask?.cancel()
+            noticeTask = nil
+            followNotice = nil
         }
         .onChange(of: store.activeReaderEntryID) { _, newID in
             if let newID, newID != selectedID {
@@ -545,7 +551,8 @@ struct ArticlePagerView: View {
                         Task { _ = await store.fetchFullContent(for: entry.id) }
                     } label: {
                         if store.isFetchingFullText {
-                            ProgressView().tint(palette.accent).frame(width: 42, height: 42)
+                            DotMatrixLoader(dotSize: 3.5, spacing: 2.5)
+                                .frame(width: 42, height: 42)
                         } else {
                             Image(systemName: "doc.plaintext")
                                 .font(.system(size: 16.5))
@@ -592,11 +599,16 @@ struct ArticlePagerView: View {
             }
             .pickerStyle(.segmented)
 
-            Text("Font Size (\(Int(store.preferences.fontSize))pt)")
+            Text("Font Size (\(MagneticSliderMath.formattedPointSize(store.preferences.fontSize)))")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(palette.metadata)
-            Slider(value: $store.preferences.fontSize, in: 13...24, step: 0.5)
-                .tint(palette.accent)
+            EditorialMagneticSlider(
+                value: $store.preferences.fontSize,
+                range: 13...24,
+                step: 0.5,
+                milestones: [14, 16, 18, 20, 22],
+                label: "Font Size"
+            )
 
             Text("Typeface")
                 .font(.caption.weight(.bold))
@@ -623,10 +635,16 @@ struct ArticlePagerView: View {
     }
 
     private func showNotice(_ text: String) {
-        Task {
-            withAnimation { followNotice = text }
+        noticeTask?.cancel()
+        withAnimation(ClassicMotion.enter(reduceMotion: reduceMotion)) {
+            followNotice = text
+        }
+        noticeTask = Task {
             try? await Task.sleep(for: .seconds(2.2))
-            withAnimation { followNotice = nil }
+            guard !Task.isCancelled else { return }
+            withAnimation(ClassicMotion.exit(reduceMotion: reduceMotion)) {
+                followNotice = nil
+            }
         }
     }
 }

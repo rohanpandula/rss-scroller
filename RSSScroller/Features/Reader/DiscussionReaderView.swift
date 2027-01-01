@@ -254,10 +254,7 @@ struct DiscussionReaderView: View {
         if isLoading && thread == nil {
             VStack(spacing: 10) {
                 Spacer()
-                ProgressView().tint(palette.accent)
-                Text("Loading \(target.kind.label) comments…")
-                    .font(.subheadline)
-                    .foregroundStyle(palette.metadata)
+                DotMatrixLoader(label: "Loading \(target.kind.label) comments…")
                 Spacer()
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

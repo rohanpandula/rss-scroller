@@ -7,6 +7,7 @@ struct TriageDeckView: View {
     @Environment(\.duoLayout) private var metrics
     @Environment(\.hasSystemVerticalBar) private var hasSystemVerticalBar
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var selectedBucket: TriageBucket? = nil
     @State private var processedCount: Int = 0
@@ -180,7 +181,9 @@ struct TriageDeckView: View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 bucketPill(label: "All", count: allCount, active: selectedBucket == nil) {
-                    selectedBucket = nil
+                    withAnimation(ClassicMotion.feedback(reduceMotion: reduceMotion)) {
+                        selectedBucket = nil
+                    }
                 }
                 ForEach(TriageBucket.allCases) { bucket in
                     bucketPill(
@@ -188,7 +191,9 @@ struct TriageDeckView: View {
                         count: bucketCounts[bucket] ?? 0,
                         active: selectedBucket == bucket
                     ) {
-                        selectedBucket = bucket
+                        withAnimation(ClassicMotion.feedback(reduceMotion: reduceMotion)) {
+                            selectedBucket = bucket
+                        }
                     }
                 }
                 if processedCount > 0 {

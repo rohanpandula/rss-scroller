@@ -89,7 +89,7 @@ struct SharePostSheet: View {
                 .padding(.vertical, 13)
                 .background(palette.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(EditorialPrimaryCTAButtonStyle(cornerRadius: 12))
 
             VStack(spacing: 8) {
                 ShareLink(item: payload.text, subject: Text(entry.title)) {

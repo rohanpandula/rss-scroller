@@ -403,11 +403,16 @@ struct ReaderTypographyPopoverView: View {
             }
             .pickerStyle(.segmented)
 
-            Text("Font Size (\(Int(store.preferences.fontSize))pt)")
+            Text("Font Size (\(MagneticSliderMath.formattedPointSize(store.preferences.fontSize)))")
                 .font(.caption.weight(.bold))
                 .foregroundStyle(palette.metadata)
-            Slider(value: $store.preferences.fontSize, in: 13...24, step: 0.5)
-                .tint(palette.accent)
+            EditorialMagneticSlider(
+                value: $store.preferences.fontSize,
+                range: 13...24,
+                step: 0.5,
+                milestones: [14, 16, 18, 20, 22],
+                label: "Font Size"
+            )
 
             Text("Typeface")
                 .font(.caption.weight(.bold))

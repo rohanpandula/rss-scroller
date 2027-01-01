@@ -8,6 +8,7 @@ struct StreamContainerView: View {
     @Environment(\.classicPalette) private var palette
     @Environment(\.duoLayout) private var metrics
     @Environment(\.hasSystemVerticalBar) private var hasSystemVerticalBar
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var activeViewMode: FeedViewMode {
         store.preferences.effectiveView(for: store.currentDestination)
@@ -25,6 +26,7 @@ struct StreamContainerView: View {
     var body: some View {
         @Bindable var store = store
         let useVerticalBar = hasSystemVerticalBar && metrics.formFactor == .duoCover
+        let activeErrorBanner = store.errorBanner ?? (store.streamLoadFailed && !store.entries.isEmpty ? "Refresh failed. Showing cached stories." : nil)
         VStack(spacing: 0) {
             if !useVerticalBar {
                 topHeader
@@ -34,7 +36,7 @@ struct StreamContainerView: View {
                 searchBar
             }
 
-            if let errorBanner = store.errorBanner ?? (store.streamLoadFailed && !store.entries.isEmpty ? "Refresh failed. Showing cached stories." : nil) {
+            if let errorBanner = activeErrorBanner {
                 HStack(spacing: 8) {
                     Image(systemName: "wifi.exclamationmark")
                         .font(.system(size: 13, weight: .semibold))
@@ -50,6 +52,7 @@ struct StreamContainerView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 8)
                 .background(Color.red.opacity(0.88))
+                .transition(ClassicMotion.bannerTransition(reduceMotion: reduceMotion))
             }
 
             if !useVerticalBar {
@@ -62,11 +65,22 @@ struct StreamContainerView: View {
                 if let undo = store.undoBanner {
                     undoToast(undo)
                         .padding(.bottom, store.preferences.scrollMode == .pagedStack ? 58 : 16)
-                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                        .transition(ClassicMotion.toastTransition(reduceMotion: reduceMotion))
                 }
             }
-            .animation(.spring(response: 0.28, dampingFraction: 0.9), value: store.undoBanner?.id)
+            .animation(
+                store.undoBanner != nil
+                    ? ClassicMotion.enter(reduceMotion: reduceMotion)
+                    : ClassicMotion.exit(reduceMotion: reduceMotion),
+                value: store.undoBanner?.id
+            )
         }
+        .animation(
+            activeErrorBanner != nil
+                ? ClassicMotion.enter(reduceMotion: reduceMotion)
+                : ClassicMotion.exit(reduceMotion: reduceMotion),
+            value: activeErrorBanner != nil
+        )
         .background(palette.background)
         #if os(iOS)
         .navigationTitle(useVerticalBar ? store.currentDestination.title : "")
@@ -426,14 +440,8 @@ struct StreamContainerView: View {
     private var contentBody: some View {
         let displayEntries = store.collapsedEntries(from: store.entries)
         if store.isLoadingStream && displayEntries.isEmpty {
-            VStack(spacing: 12) {
-                ProgressView()
-                    .tint(palette.accent)
-                Text("Loading stories…")
-                    .font(.subheadline)
-                    .foregroundStyle(palette.metadata)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            DotMatrixLoader(label: "Loading stories…")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if displayEntries.isEmpty && store.streamLoadFailed {
             ContentUnavailableView {
                 Label("Couldn’t load stories", systemImage: "wifi.exclamationmark")

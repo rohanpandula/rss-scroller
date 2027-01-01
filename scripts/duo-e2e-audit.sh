@@ -121,7 +121,7 @@ capture_screen() {
 }
 
 echo "==> Pass 1: iPhone Duo (primary 1398x2034) + content assertions + FPS probe..."
-capture_screen "$DUO_UDID" "$DUO_SNAPSHOT" "stream" "${OUT_DIR}/01-duo-stream.png" "primary" "3.6" "1"
+capture_screen "$DUO_UDID" "$DUO_SNAPSHOT" "stream" "${OUT_DIR}/01-duo-stream.png" "primary" "5.0" "1"
 
 if [[ -f "$DUO_METRICS" ]]; then
   python3 - "$DUO_METRICS" <<'PY'
@@ -151,11 +151,15 @@ else
   exit 1
 fi
 
-duo_screens=(condensed overview-2 overview-6 drawer triage article hn ask-hn x-post x-cluster share-sheet settings)
+duo_screens=(condensed overview-2 overview-6 drawer triage article hn ask-hn x-post x-cluster share-sheet settings-appearance all-done loading)
 for i in "${!duo_screens[@]}"; do
   s="${duo_screens[$i]}"
   num=$(printf "%02d" $((i + 2)))
-  capture_screen "$DUO_UDID" "$DUO_SNAPSHOT" "$s" "${OUT_DIR}/${num}-duo-${s}.png" "primary" "2.8" "0"
+  wait_secs="2.8"
+  if [[ "$s" == "settings-appearance" || "$s" == "share-sheet" ]]; then
+    wait_secs="4.5"
+  fi
+  capture_screen "$DUO_UDID" "$DUO_SNAPSHOT" "$s" "${OUT_DIR}/${num}-duo-${s}.png" "primary" "$wait_secs" "0"
 done
 
 if [[ "$FAST_DUO_ONLY" != "1" && "$SKIP_IPAD" != "1" ]]; then
@@ -188,7 +192,7 @@ print(cands[0][1] if cands else "")
   ipad_screens=(stream overview-2 overview-6 condensed hn)
   for i in "${!ipad_screens[@]}"; do
     s="${ipad_screens[$i]}"
-    num=$(printf "%02d" $((i + 12)))
+    num=$(printf "%02d" $((i + 16)))
     capture_screen "$IPAD_UDID" "$IPAD_SNAPSHOT" "$s" "${OUT_DIR}/${num}-ipad11-${s}.png" "" "3.0" "0"
   done
   xcrun simctl terminate "$IPAD_UDID" "$BUNDLE_ID" 2>/dev/null || true

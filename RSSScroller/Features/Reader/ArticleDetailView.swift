@@ -8,6 +8,7 @@ struct ArticleDetailView: View {
 
     @Environment(ScrollerStore.self) private var store
     @Environment(\.classicPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lightboxURL: URL?
     @State private var browserURL: URL?
     @State private var didAttemptAutoFetch = false
@@ -21,6 +22,7 @@ struct ArticleDetailView: View {
     @State private var highlightedBlockIndices: Set<Int> = []
     @State private var showShareSheet = false
     @State private var copyToast: String? = nil
+    @State private var copyToastTask: Task<Void, Never>? = nil
 
     private var currentEntry: RSSEntry {
         store.allCachedEntriesByID[entry.id] ?? entry
@@ -106,11 +108,7 @@ struct ArticleDetailView: View {
                 entry: currentEntry,
                 youtubeSummary: currentEntry.youtubeVideoID.flatMap { store.youtubeSummaries[$0] }
             ) { message in
-                Task {
-                    withAnimation { copyToast = message }
-                    try? await Task.sleep(for: .seconds(2.2))
-                    withAnimation { copyToast = nil }
-                }
+                showCopyToast(message)
             }
             .environment(\.classicPalette, palette)
             .preferredColorScheme(palette.isDark ? .dark : .light)
@@ -124,7 +122,7 @@ struct ArticleDetailView: View {
                     .padding(.vertical, 8)
                     .background(palette.accent, in: Capsule())
                     .padding(.bottom, 16)
-                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                    .transition(ClassicMotion.toastTransition(reduceMotion: reduceMotion))
             }
         }
         .task(id: entry.id) {
@@ -147,7 +145,24 @@ struct ArticleDetailView: View {
             _ = await store.fetchFullContent(for: entry.id)
         }
         .onDisappear {
+            copyToastTask?.cancel()
+            copyToastTask = nil
+            copyToast = nil
             emitReadingTelemetry()
+        }
+    }
+
+    private func showCopyToast(_ message: String) {
+        copyToastTask?.cancel()
+        withAnimation(ClassicMotion.enter(reduceMotion: reduceMotion)) {
+            copyToast = message
+        }
+        copyToastTask = Task {
+            try? await Task.sleep(for: .seconds(2.2))
+            guard !Task.isCancelled else { return }
+            withAnimation(ClassicMotion.exit(reduceMotion: reduceMotion)) {
+                copyToast = nil
+            }
         }
     }
 
