@@ -51,7 +51,7 @@ struct PagedStackFeedView: View {
             )
 
             let units: [PagedUnit] = {
-                if entries.count >= 1 && entries.count <= 6 && (viewMode == .magazine || viewMode == .cards) {
+                if PageChunker.shouldUseAdaptivePanels(pageEntryCount: entries.count, viewMode: viewMode) {
                     return [PagedUnit(
                         entries: entries,
                         slices: [],
@@ -87,11 +87,15 @@ struct PagedStackFeedView: View {
                         hasImage: { store.heroImageURL(for: $0) != nil }
                     )
                     for packed in packedPages {
+                        let usePanels = PageChunker.shouldUseAdaptivePanels(
+                            pageEntryCount: packed.entries.count,
+                            viewMode: viewMode
+                        )
                         built.append(PagedUnit(
                             entries: packed.entries,
                             slices: packed.slices,
                             magazineCover: nil,
-                            adaptivePanels: nil
+                            adaptivePanels: usePanels ? packed.entries : nil
                         ))
                     }
                     return built
@@ -105,11 +109,19 @@ struct PagedStackFeedView: View {
                             regularPageSize: perPage
                         )
                     return rawPages.enumerated().map { idx, pageEntries in
-                        PagedUnit(
+                        let isCover = hasMagazineCover && idx == 0
+                        let hasHero = idx == 0 && !heroSplit.highlights.isEmpty
+                        let usePanels = PageChunker.shouldUseAdaptivePanels(
+                            pageEntryCount: pageEntries.count,
+                            viewMode: viewMode,
+                            isMagazineCover: isCover,
+                            hasHeroHighlights: hasHero
+                        )
+                        return PagedUnit(
                             entries: pageEntries,
                             slices: [],
-                            magazineCover: (hasMagazineCover && idx == 0) ? magazineCover : nil,
-                            adaptivePanels: nil
+                            magazineCover: isCover ? magazineCover : nil,
+                            adaptivePanels: usePanels ? pageEntries : nil
                         )
                     }
                 }
@@ -300,14 +312,36 @@ private struct PagedStackViewport: View {
         let isWide = width >= 680
         VStack(alignment: .leading, spacing: 0) {
             if let panels = unit.adaptivePanels {
+                let isLastPage = pageIndex == totalPages - 1
+                let hasFooter = isLastPage && store.currentDestination != .readLater
+                let panelHeight = height - (totalPages > 1 ? 54 : 4)
+                let panelHeaderLabel = store.currentDestination == .today ? "TOP STORIES" : "OVERVIEW"
                 AdaptiveOverviewPanelsView(
                     entries: panels,
-                    availableHeight: height - 4,
+                    availableHeight: panelHeight,
                     availableWidth: width,
-                    hasFooterStrip: store.currentDestination != .readLater,
-                    headerLabel: store.currentDestination == .today ? "TOP STORIES" : "OVERVIEW",
+                    hasFooterStrip: hasFooter,
+                    headerLabel: panelHeaderLabel,
                     onTap: onOpenArticle,
-                    onDigDeeper: { store.deepDiveEntry = $0 }
+                    onDigDeeper: { store.deepDiveEntry = $0 },
+                    sectionSlices: unit.slices,
+                    onMarkPageRead: {
+                        let ids = items.filter(\.isUnread).map(\.id)
+                        store.setEntriesStatus(ids, status: .read, showUndo: true, label: "Marked page read")
+                    },
+                    onMarkAboveRead: { markAboveAsRead(entry: $0) },
+                    onFetchFullText: { entry in
+                        Task {
+                            _ = await store.fetchFullContent(for: entry.id)
+                            onOpenArticle(entry)
+                        }
+                    },
+                    onOpenBrowser: { entry in
+                        if let url = URL(string: entry.url) {
+                            if entry.isUnread { store.setEntriesStatus([entry.id], status: .read) }
+                            store.directBrowserURL = url
+                        }
+                    }
                 )
             } else if let magazineCover = unit.magazineCover {
                 MagazineCoverView(

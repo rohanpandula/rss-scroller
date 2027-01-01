@@ -472,4 +472,17 @@ extension PageChunkerTests {
         )
         XCTAssertEqual(entities, "It's a great release & worth upgrading.")
     }
+
+    func testShouldUseAdaptivePanelsForAnyOneToSixStoryPage() {
+        for count in 1...6 {
+            XCTAssertTrue(PageChunker.shouldUseAdaptivePanels(pageEntryCount: count, viewMode: .magazine))
+            XCTAssertTrue(PageChunker.shouldUseAdaptivePanels(pageEntryCount: count, viewMode: .cards))
+            XCTAssertFalse(PageChunker.shouldUseAdaptivePanels(pageEntryCount: count, viewMode: .titleOnly))
+            XCTAssertFalse(PageChunker.shouldUseAdaptivePanels(pageEntryCount: count, viewMode: .fullArticles))
+        }
+        XCTAssertFalse(PageChunker.shouldUseAdaptivePanels(pageEntryCount: 0, viewMode: .magazine))
+        XCTAssertFalse(PageChunker.shouldUseAdaptivePanels(pageEntryCount: 7, viewMode: .magazine))
+        XCTAssertFalse(PageChunker.shouldUseAdaptivePanels(pageEntryCount: 4, viewMode: .cards, isMagazineCover: true))
+        XCTAssertFalse(PageChunker.shouldUseAdaptivePanels(pageEntryCount: 4, viewMode: .magazine, hasHeroHighlights: true))
+    }
 }

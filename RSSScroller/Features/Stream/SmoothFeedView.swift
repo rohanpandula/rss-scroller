@@ -40,9 +40,14 @@ struct SmoothFeedView: View {
             )
             : []
 
+        let showAdaptivePanels = PageChunker.shouldUseAdaptivePanels(
+            pageEntryCount: entries.count,
+            viewMode: viewMode
+        )
+
         ScrollView {
             LazyVStack(spacing: 0) {
-                if entries.count >= 1 && entries.count <= 6 && (viewMode == .magazine || viewMode == .cards) {
+                if showAdaptivePanels {
                     AdaptiveOverviewPanelsView(
                         entries: entries,
                         availableHeight: nil,
@@ -50,56 +55,76 @@ struct SmoothFeedView: View {
                         hasFooterStrip: store.currentDestination != .readLater,
                         headerLabel: store.currentDestination == .today ? "TOP STORIES" : "OVERVIEW",
                         onTap: onOpenArticle,
-                        onDigDeeper: { store.deepDiveEntry = $0 }
+                        onDigDeeper: { store.deepDiveEntry = $0 },
+                        onMarkPageRead: {
+                            let ids = entries.filter(\.isUnread).map(\.id)
+                            store.setEntriesStatus(ids, status: .read, showUndo: true, label: "Marked page read")
+                        },
+                        onMarkAboveRead: { markThrough($0) },
+                        onFetchFullText: { entry in
+                            Task {
+                                _ = await store.fetchFullContent(for: entry.id)
+                                onOpenArticle(entry)
+                            }
+                        },
+                        onOpenBrowser: { entry in
+                            if let url = URL(string: entry.url) {
+                                if entry.isUnread { store.setEntriesStatus([entry.id], status: .read) }
+                                store.directBrowserURL = url
+                            }
+                        },
+                        trackScrollAutoMarkRead: true
                     )
-                } else if hasMagazineCover {
-                    MagazineCoverView(
-                        cover: magazineCover,
-                        availableHeight: nil,
-                        availableWidth: metrics.usesSplitReaderPane ? CGFloat(metrics.leftPaneWidth) : CGFloat(metrics.width),
-                        totalPages: 1,
-                        onTap: onOpenArticle,
-                        onDigDeeper: { store.deepDiveEntry = $0 }
-                    )
-                } else if !heroSplit.highlights.isEmpty {
-                    TodayHeroCarousel(entries: heroSplit.highlights, onTap: onOpenArticle)
-                }
+                } else {
+                    if hasMagazineCover {
+                        MagazineCoverView(
+                            cover: magazineCover,
+                            availableHeight: nil,
+                            availableWidth: metrics.usesSplitReaderPane ? CGFloat(metrics.leftPaneWidth) : CGFloat(metrics.width),
+                            totalPages: 1,
+                            onTap: onOpenArticle,
+                            onDigDeeper: { store.deepDiveEntry = $0 }
+                        )
+                    } else if !heroSplit.highlights.isEmpty {
+                        TodayHeroCarousel(entries: heroSplit.highlights, onTap: onOpenArticle)
+                    }
 
-                if shouldGroupBySource {
-                    ForEach(sections) { section in
-                        sectionHeader(section)
-                        if viewMode == .cards {
-                            let cols = horizontalSizeClass == .regular
-                                ? [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
-                                : [GridItem(.flexible())]
-                            LazyVGrid(columns: cols, spacing: 14) {
+                    if shouldGroupBySource {
+                        ForEach(sections) { section in
+                            sectionHeader(section)
+                            if viewMode == .cards {
+                                let cols = horizontalSizeClass == .regular
+                                    ? [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
+                                    : [GridItem(.flexible())]
+                                LazyVGrid(columns: cols, spacing: 14) {
+                                    ForEach(section.entries) { entry in
+                                        row(entry, hideSourceName: !section.isTopic)
+                                    }
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.top, 10)
+                                .padding(.bottom, 8)
+                            } else {
                                 ForEach(section.entries) { entry in
                                     row(entry, hideSourceName: !section.isTopic)
                                 }
                             }
-                            .padding(.horizontal, 14)
-                            .padding(.top, 10)
-                            .padding(.bottom, 8)
-                        } else {
-                            ForEach(section.entries) { entry in
-                                row(entry, hideSourceName: !section.isTopic)
+                        }
+                    } else if viewMode == .cards {
+                        let cols = horizontalSizeClass == .regular
+                            ? [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
+                            : [GridItem(.flexible())]
+                        LazyVGrid(columns: cols, spacing: 14) {
+                            ForEach(heroSplit.remainder) { entry in
+                                row(entry, hideSourceName: store.currentDestination.feedId != nil)
                             }
                         }
-                    }
-                } else if viewMode == .cards {
-                    let cols = horizontalSizeClass == .regular
-                        ? [GridItem(.flexible(), spacing: 14), GridItem(.flexible(), spacing: 14)]
-                        : [GridItem(.flexible())]
-                    LazyVGrid(columns: cols, spacing: 14) {
+                        .padding(.horizontal, 14)
+                        .padding(.top, 10)
+                    } else {
                         ForEach(heroSplit.remainder) { entry in
                             row(entry, hideSourceName: store.currentDestination.feedId != nil)
                         }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.top, 10)
-                } else {
-                    ForEach(heroSplit.remainder) { entry in
-                        row(entry, hideSourceName: store.currentDestination.feedId != nil)
                     }
                 }
 

@@ -11,6 +11,12 @@ struct AdaptiveOverviewPanelsView: View {
     var headerLabel: String = "OVERVIEW"
     let onTap: (RSSEntry) -> Void
     let onDigDeeper: (RSSEntry) -> Void
+    var sectionSlices: [PageChunker.SectionSlice] = []
+    var onMarkPageRead: (() -> Void)? = nil
+    var onMarkAboveRead: ((RSSEntry) -> Void)? = nil
+    var onFetchFullText: ((RSSEntry) -> Void)? = nil
+    var onOpenBrowser: ((RSSEntry) -> Void)? = nil
+    var trackScrollAutoMarkRead: Bool = false
 
     @Environment(ScrollerStore.self) private var store
     @Environment(\.classicPalette) private var palette
@@ -32,11 +38,7 @@ struct AdaptiveOverviewPanelsView: View {
             headerStrip(isNarrow: isNarrow)
 
             if layout.hasFullWidthLead, let lead = entries.first {
-                CoverSwipeCard(
-                    entry: lead,
-                    onTap: { onTap(lead) },
-                    onDigDeeper: { onDigDeeper(lead) }
-                ) {
+                wrappedPanel(entry: lead) {
                     panelCard(
                         lead,
                         height: CGFloat(layout.leadHeight),
@@ -52,11 +54,7 @@ struct AdaptiveOverviewPanelsView: View {
                     let cols = Array(repeating: GridItem(.flexible(), spacing: sp), count: layout.gridColumns)
                     LazyVGrid(columns: cols, spacing: sp) {
                         ForEach(rest) { entry in
-                            CoverSwipeCard(
-                                entry: entry,
-                                onTap: { onTap(entry) },
-                                onDigDeeper: { onDigDeeper(entry) }
-                            ) {
+                            wrappedPanel(entry: entry) {
                                 panelCard(
                                     entry,
                                     height: CGFloat(layout.cardHeight),
@@ -71,11 +69,7 @@ struct AdaptiveOverviewPanelsView: View {
                 } else {
                     VStack(spacing: sp) {
                         ForEach(rest) { entry in
-                            CoverSwipeCard(
-                                entry: entry,
-                                onTap: { onTap(entry) },
-                                onDigDeeper: { onDigDeeper(entry) }
-                            ) {
+                            wrappedPanel(entry: entry) {
                                 panelCard(
                                     entry,
                                     height: CGFloat(layout.cardHeight),
@@ -92,11 +86,7 @@ struct AdaptiveOverviewPanelsView: View {
                 let cols = Array(repeating: GridItem(.flexible(), spacing: sp), count: layout.gridColumns)
                 LazyVGrid(columns: cols, spacing: sp) {
                     ForEach(entries) { entry in
-                        CoverSwipeCard(
-                            entry: entry,
-                            onTap: { onTap(entry) },
-                            onDigDeeper: { onDigDeeper(entry) }
-                        ) {
+                        wrappedPanel(entry: entry) {
                             panelCard(
                                 entry,
                                 height: CGFloat(layout.cardHeight),
@@ -111,11 +101,7 @@ struct AdaptiveOverviewPanelsView: View {
             } else {
                 VStack(spacing: sp) {
                     ForEach(entries) { entry in
-                        CoverSwipeCard(
-                            entry: entry,
-                            onTap: { onTap(entry) },
-                            onDigDeeper: { onDigDeeper(entry) }
-                        ) {
+                        wrappedPanel(entry: entry) {
                             panelCard(
                                 entry,
                                 height: CGFloat(layout.cardHeight),
@@ -136,20 +122,164 @@ struct AdaptiveOverviewPanelsView: View {
         .clipped()
     }
 
+    @ViewBuilder
+    private func wrappedPanel<Card: View>(entry: RSSEntry, @ViewBuilder card: () -> Card) -> some View {
+        let base: AnyView = {
+            if let onMarkPageRead {
+                return AnyView(
+                    SwipeableArticleRow(
+                        entry: entry,
+                        onTap: { onTap(entry) },
+                        onMarkPageRead: onMarkPageRead,
+                        onMarkAboveRead: { onMarkAboveRead?(entry) },
+                        onFetchFullText: {
+                            if let onFetchFullText {
+                                onFetchFullText(entry)
+                            } else {
+                                Task {
+                                    _ = await store.fetchFullContent(for: entry.id)
+                                    onTap(entry)
+                                }
+                            }
+                        },
+                        onOpenBrowser: {
+                            if let onOpenBrowser {
+                                onOpenBrowser(entry)
+                            } else if let url = URL(string: entry.url) {
+                                if entry.isUnread { store.setEntriesStatus([entry.id], status: .read) }
+                                store.directBrowserURL = url
+                            }
+                        },
+                        content: card
+                    )
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                )
+            }
+            return AnyView(
+                CoverSwipeCard(
+                    entry: entry,
+                    onTap: { onTap(entry) },
+                    onDigDeeper: { onDigDeeper(entry) },
+                    content: card
+                )
+            )
+        }()
+
+        if trackScrollAutoMarkRead {
+            base.onGeometryChange(for: Bool.self) { geometry in
+                geometry.frame(in: .scrollView).maxY <= 0
+            } action: { wasAbove, isAbove in
+                guard !wasAbove && isAbove,
+                      store.preferences.autoMarkReadOnScroll,
+                      store.currentDestination != .readLater,
+                      entry.isUnread else { return }
+                store.setEntriesStatus([entry.id], status: .read)
+            }
+        } else {
+            base
+        }
+    }
+
     private func headerStrip(isNarrow: Bool) -> some View {
         HStack(spacing: 8) {
-            Text(headerLabel)
-                .font(.system(size: 11, weight: .bold))
-                .tracking(0.95)
-                .foregroundStyle(palette.accent)
-            Text("\(entries.count) \(entries.count == 1 ? "story" : "stories")")
-                .font(.system(size: 10.5, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(palette.metadata)
-            Spacer()
-            Text(isNarrow ? "← source" : "← swipe panel for source")
-                .font(.system(size: 10.5, weight: .medium))
-                .foregroundStyle(palette.metadata)
+            if sectionSlices.count == 1, let slice = sectionSlices.first {
+                Text(slice.section.title.uppercased())
+                    .font(.system(size: 11, weight: .bold))
+                    .tracking(0.85)
+                    .foregroundStyle(palette.accent)
+                    .lineLimit(1)
+                if slice.section.isTopic {
+                    Text("TOPIC")
+                        .font(.system(size: 8.5, weight: .heavy))
+                        .tracking(0.4)
+                        .foregroundStyle(palette.accent)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(palette.accentSoft, in: Capsule())
+                }
+                if slice.isCappedPreview {
+                    Text("Top \(slice.entries.count)")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.metadata)
+                } else {
+                    Text("\(slice.section.entries.count) \(slice.section.entries.count == 1 ? "story" : "stories")")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.metadata)
+                    if slice.pageCount > 1 {
+                        Text("· \(slice.pageIndex + 1)/\(slice.pageCount)")
+                            .font(.system(size: 10.5, weight: .medium))
+                            .monospacedDigit()
+                            .foregroundStyle(palette.metadata)
+                    }
+                }
+                Spacer(minLength: 4)
+                Button {
+                    store.selectDestination(slice.section.destination)
+                } label: {
+                    HStack(spacing: 3) {
+                        Text(slice.isCappedPreview ? "All \(slice.section.entries.count)" : "Open")
+                        Image(systemName: "arrow.right")
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+                    .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.vertical, -8)
+            } else if sectionSlices.count > 1 {
+                Text("\(sectionSlices.count) SOURCES")
+                    .font(.system(size: 11, weight: .bold))
+                    .tracking(0.95)
+                    .foregroundStyle(palette.accent)
+                Text("\(entries.count) \(entries.count == 1 ? "story" : "stories")")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.metadata)
+                Spacer(minLength: 4)
+                Menu {
+                    ForEach(sectionSlices) { slice in
+                        let tag = slice.section.isTopic ? " (Topic)" : ""
+                        Button {
+                            store.selectDestination(slice.section.destination)
+                        } label: {
+                            Label(
+                                "\(slice.section.title)\(tag) (\(slice.section.entries.count))",
+                                systemImage: slice.section.isTopic ? "rectangle.3.group" : "arrow.right.circle"
+                            )
+                        }
+                    }
+                } label: {
+                    HStack(spacing: 3) {
+                        Text("Open")
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 9.5, weight: .bold))
+                    }
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(palette.accent)
+                    .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
+                    .contentShape(Rectangle())
+                }
+                .plainMenuChrome()
+                .padding(.vertical, -8)
+            } else {
+                Text(headerLabel)
+                    .font(.system(size: 11, weight: .bold))
+                    .tracking(0.95)
+                    .foregroundStyle(palette.accent)
+                Text("\(entries.count) \(entries.count == 1 ? "story" : "stories")")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.metadata)
+                Spacer()
+                if onMarkPageRead == nil {
+                    Text(isNarrow ? "← source" : "← swipe panel for source")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(palette.metadata)
+                }
+            }
         }
     }
 
@@ -386,7 +516,10 @@ struct AdaptiveOverviewPanelsView: View {
         ytSummary: YouTubeSummary?
     ) -> some View {
         let isUltraCompact = height < 90
-        let thumbDim = min(74, max(46, height - (isUltraCompact ? 16 : 22)))
+        let isRoomyPanel = height >= 120
+        let thumbDim: CGFloat = isRoomyPanel
+            ? min(86, max(72, height - 26))
+            : min(74, max(46, height - (isUltraCompact ? 16 : 22)))
 
         return HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: isUltraCompact ? 2 : 3.5) {
@@ -415,19 +548,27 @@ struct AdaptiveOverviewPanelsView: View {
                             .background(palette.badgeBackground, in: Capsule())
                     }
                     Spacer(minLength: 0)
+                    if entry.starred {
+                        Image(systemName: "bookmark.fill")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(palette.accent)
+                    }
                 }
 
                 Text(entry.title)
-                    .font(.system(size: isUltraCompact ? 12.25 : 13.5, weight: .bold))
+                    .font(.system(size: isUltraCompact ? 12.25 : (isRoomyPanel ? 14.5 : 13.5), weight: .bold))
                     .foregroundStyle(entry.isUnread ? palette.titleUnread : palette.titleRead)
                     .lineLimit(titleLines)
                     .minimumScaleFactor(0.88)
                     .truncationMode(.tail)
 
                 if !summary.isEmpty && summaryLines > 0 {
-                    let dynamicHorizSummaryLines = max(summaryLines, Int(floor(max(18, height - 48 - CGFloat(titleLines) * 16.5) / 15.5)))
+                    let dynamicHorizSummaryLines = max(
+                        summaryLines,
+                        Int(floor(max(18, height - (isRoomyPanel ? 46 : 48) - CGFloat(titleLines) * (isRoomyPanel ? 18.0 : 16.5)) / (isRoomyPanel ? 16.5 : 15.5)))
+                    )
                     Text(summary)
-                        .font(.system(size: isUltraCompact ? 11 : 12))
+                        .font(.system(size: isUltraCompact ? 11 : (isRoomyPanel ? 12.5 : 12)))
                         .foregroundStyle(palette.snippet)
                         .lineLimit(isUltraCompact ? summaryLines : dynamicHorizSummaryLines)
                         .truncationMode(.tail)

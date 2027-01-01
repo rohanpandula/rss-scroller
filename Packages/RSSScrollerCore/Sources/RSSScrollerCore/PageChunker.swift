@@ -542,6 +542,19 @@ public enum PageChunker {
         }
     }
 
+    /// Returns true whenever a page (or whole single-page stream) should render
+    /// dynamic big editorial panels instead of flat rows.
+    public static func shouldUseAdaptivePanels(
+        pageEntryCount: Int,
+        viewMode: FeedViewMode,
+        isMagazineCover: Bool = false,
+        hasHeroHighlights: Bool = false
+    ) -> Bool {
+        guard !isMagazineCover, !hasHeroHighlights else { return false }
+        guard viewMode == .magazine || viewMode == .cards else { return false }
+        return pageEntryCount >= 1 && pageEntryCount <= 6
+    }
+
     /// Computes exact non-overflowing panel geometry when an overview contains 1–6 stories,
     /// scaling panel heights and summary line counts dynamically so stories fill the screen.
     public static func overviewPanelLayout(
@@ -554,7 +567,7 @@ public enum PageChunker {
         let isWide = viewportWidth >= 480.0
         let spacing = viewportWidth < 385.0 ? 7.0 : 10.0
 
-        let headerReserve = 24.0
+        let headerReserve = 30.0
         let verticalPad = 14.0
         let footerReserve = hasFooterStrip ? 34.0 : 6.0
         let usable = max(240.0, viewportHeight - headerReserve - verticalPad - footerReserve)
