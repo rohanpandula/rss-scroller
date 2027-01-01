@@ -172,7 +172,7 @@ final class PageChunkerTests: XCTestCase {
             density: .compact,
             chromeHeight: 90
         )
-        XCTAssertEqual(magCompact, 5)
+        XCTAssertEqual(magCompact, 3)
 
         let titleCompact = PageChunker.itemsPerPage(
             viewportHeight: 554,
@@ -484,5 +484,26 @@ extension PageChunkerTests {
         XCTAssertFalse(PageChunker.shouldUseAdaptivePanels(pageEntryCount: 7, viewMode: .magazine))
         XCTAssertFalse(PageChunker.shouldUseAdaptivePanels(pageEntryCount: 4, viewMode: .cards, isMagazineCover: true))
         XCTAssertFalse(PageChunker.shouldUseAdaptivePanels(pageEntryCount: 4, viewMode: .magazine, hasHeroHighlights: true))
+    }
+
+    func testExtractEditorialSummaryStripsHandlePrefixTweetDuplication() {
+        let html = "<p>Snapchat is getting major safety changes for teenagers as Snap agrees to pay $350 million in a landmark settlement.</p>"
+        let dup = HTMLContentParser.extractEditorialSummary(
+            html: html,
+            title: "@petapixel: Snapchat is getting major safety changes for teenagers as Snap agrees to pay $350 million...",
+            maxLength: 200
+        )
+        XCTAssertEqual(dup, "", "Expected duplicate tweet body to be suppressed when already shown in headline")
+    }
+
+    func testAdaptivePanelsCapOnNarrowDuoAndAvoidSquishedHero() {
+        XCTAssertTrue(PageChunker.shouldUseAdaptivePanels(pageEntryCount: 4, viewMode: .magazine, viewportWidth: 352))
+        XCTAssertFalse(PageChunker.shouldUseAdaptivePanels(pageEntryCount: 5, viewMode: .magazine, viewportWidth: 352))
+        XCTAssertFalse(PageChunker.shouldUseAdaptivePanels(pageEntryCount: 6, viewMode: .magazine, viewportWidth: 352))
+        XCTAssertTrue(PageChunker.shouldUseAdaptivePanels(pageEntryCount: 6, viewMode: .magazine, viewportWidth: 834))
+
+        let fiveNarrow = PageChunker.overviewPanelLayout(count: 5, viewportWidth: 352, viewportHeight: 554, hasFooterStrip: false)
+        XCTAssertFalse(fiveNarrow.hasFullWidthLead)
+        XCTAssertFalse(fiveNarrow.usesTopHeroImage)
     }
 }

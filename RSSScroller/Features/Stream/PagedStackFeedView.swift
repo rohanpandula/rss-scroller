@@ -51,7 +51,8 @@ struct PagedStackFeedView: View {
             )
 
             let units: [PagedUnit] = {
-                if PageChunker.shouldUseAdaptivePanels(pageEntryCount: entries.count, viewMode: viewMode) {
+                let vw = Double(geo.size.width)
+                if PageChunker.shouldUseAdaptivePanels(pageEntryCount: entries.count, viewMode: viewMode, viewportWidth: vw) {
                     return [PagedUnit(
                         entries: entries,
                         slices: [],
@@ -89,7 +90,8 @@ struct PagedStackFeedView: View {
                     for packed in packedPages {
                         let usePanels = PageChunker.shouldUseAdaptivePanels(
                             pageEntryCount: packed.entries.count,
-                            viewMode: viewMode
+                            viewMode: viewMode,
+                            viewportWidth: vw
                         )
                         built.append(PagedUnit(
                             entries: packed.entries,
@@ -115,7 +117,8 @@ struct PagedStackFeedView: View {
                             pageEntryCount: pageEntries.count,
                             viewMode: viewMode,
                             isMagazineCover: isCover,
-                            hasHeroHighlights: hasHero
+                            hasHeroHighlights: hasHero,
+                            viewportWidth: vw
                         )
                         return PagedUnit(
                             entries: pageEntries,

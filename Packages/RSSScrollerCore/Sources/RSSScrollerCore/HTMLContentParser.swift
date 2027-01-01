@@ -226,16 +226,40 @@ public enum HTMLContentParser {
 
         let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmedTitle.isEmpty {
-            let normTitle = trimmedTitle
+            // Strip leading emoji/handle prefix (e.g. "🔥 @petapixel: ") and trailing ellipsis
+            var candidateTitle = trimmedTitle
+            if let rx = try? NSRegularExpression(pattern: #"^(?:[^\p{L}\p{N}@#]+\s*)?@[A-Za-z0-9_]{1,20}:\s*"#) {
+                let ns = candidateTitle as NSString
+                candidateTitle = rx.stringByReplacingMatches(in: candidateTitle, range: NSRange(location: 0, length: ns.length), withTemplate: "")
+            }
+            candidateTitle = candidateTitle
+                .trimmingCharacters(in: CharacterSet(charactersIn: ".…\"'“”‘’ ").union(.whitespacesAndNewlines))
+            let normTitle = candidateTitle
                 .trimmingCharacters(in: .punctuationCharacters.union(.whitespacesAndNewlines))
                 .lowercased()
-            let lowerCleaned = cleaned.lowercased()
-            if !normTitle.isEmpty, lowerCleaned.hasPrefix(normTitle) {
-                let startIdx = cleaned.index(cleaned.startIndex, offsetBy: min(trimmedTitle.count, cleaned.count))
-                let after = cleaned[startIdx...]
-                    .trimmingCharacters(in: CharacterSet(charactersIn: ":—–-·|. ").union(.whitespacesAndNewlines))
-                if !after.isEmpty {
+            let lowerCleaned = cleaned
+                .trimmingCharacters(in: CharacterSet(charactersIn: "\"'“”‘’ ").union(.whitespacesAndNewlines))
+                .lowercased()
+
+            if !normTitle.isEmpty {
+                let strippedStart = cleaned.trimmingCharacters(in: CharacterSet(charactersIn: "\"'“”‘’ ").union(.whitespacesAndNewlines))
+                if lowerCleaned.hasPrefix(normTitle) {
+                    let startIdx = strippedStart.index(strippedStart.startIndex, offsetBy: min(candidateTitle.count, strippedStart.count))
+                    let after = strippedStart[startIdx...]
+                        .trimmingCharacters(in: CharacterSet(charactersIn: ":—–-·|.…\"'“”‘’ ").union(.whitespacesAndNewlines))
+                    if after.count < 32 {
+                        return ""
+                    }
                     cleaned = after
+                } else if normTitle.count >= 28 && lowerCleaned.count >= 28 {
+                    let sharedPrefixLen = min(normTitle.count, 32)
+                    let titlePrefix = normTitle.prefix(sharedPrefixLen)
+                    if lowerCleaned.hasPrefix(titlePrefix) {
+                        // Tweet body repeats the headline virtually verbatim — keep summary blank for breathing room.
+                        if strippedStart.count <= candidateTitle.count + 24 {
+                            return ""
+                        }
+                    }
                 }
             }
         }

@@ -24,8 +24,9 @@ public enum PageChunker {
 
         case .magazine:
             let rowHeight: Double = {
-                if isNarrowDuo { return density == .compact ? 86.0 : 108.0 }
-                return density == .compact ? 104.0 : 130.0
+                if isNarrowDuo { return density == .compact ? 140.0 : 172.0 }
+                if !isWide { return density == .compact ? 136.0 : 164.0 }
+                return density == .compact ? 128.0 : 156.0
             }()
             let rows = max(2, Int(floor(usableHeight / rowHeight)))
             return min(rows * (isWide ? 2 : 1), isWide ? 12 : 8)
@@ -410,10 +411,10 @@ public enum PageChunker {
             case .magazine:
                 if isWide {
                     let rows = ceil(Double(entries.count) / 2.0)
-                    let rowH = compact ? 108.0 : 134.0
+                    let rowH = compact ? 128.0 : 156.0
                     return headerHeight + rows * rowH
                 } else {
-                    let rowH = isNarrowDuo ? (compact ? 96.0 : 118.0) : (compact ? 108.0 : 134.0)
+                    let rowH = isNarrowDuo ? (compact ? 138.0 : 168.0) : (compact ? 136.0 : 164.0)
                     return headerHeight + Double(entries.count) * rowH
                 }
 
@@ -544,15 +545,19 @@ public enum PageChunker {
 
     /// Returns true whenever a page (or whole single-page stream) should render
     /// dynamic big editorial panels instead of flat rows.
+    /// Narrow Duo Closed caps single-page adaptive overview at 1–4 stories so 5–6 story
+    /// feeds split cleanly into spacious 3-panel pages with room to breathe.
     public static func shouldUseAdaptivePanels(
         pageEntryCount: Int,
         viewMode: FeedViewMode,
         isMagazineCover: Bool = false,
-        hasHeroHighlights: Bool = false
+        hasHeroHighlights: Bool = false,
+        viewportWidth: Double? = nil
     ) -> Bool {
         guard !isMagazineCover, !hasHeroHighlights else { return false }
         guard viewMode == .magazine || viewMode == .cards else { return false }
-        return pageEntryCount >= 1 && pageEntryCount <= 6
+        let maxCount = (viewportWidth.map { $0 < 385.0 } ?? false) ? 4 : 6
+        return pageEntryCount >= 1 && pageEntryCount <= maxCount
     }
 
     /// Computes exact non-overflowing panel geometry when an overview contains 1–6 stories,
@@ -565,7 +570,7 @@ public enum PageChunker {
     ) -> OverviewPanelLayout {
         let clampedCount = max(1, min(6, count))
         let isWide = viewportWidth >= 480.0
-        let spacing = viewportWidth < 385.0 ? 7.0 : 10.0
+        let spacing = viewportWidth < 385.0 ? 10.0 : 12.0
 
         let headerReserve = 30.0
         let verticalPad = 14.0
@@ -644,8 +649,8 @@ public enum PageChunker {
             leadTitleLines = cardTitleLines
 
         case 5:
-            hasFullWidthLead = true
             if isWide {
+                hasFullWidthLead = true
                 gridColumns = 2
                 leadHeight = floor((usable - spacing * 2.0) * 0.36)
                 cardHeight = floor((usable - spacing * 2.0 - leadHeight) / 2.0)
@@ -654,11 +659,12 @@ public enum PageChunker {
                 leadTitleLines = 3
                 cardTitleLines = 2
             } else {
+                hasFullWidthLead = false
                 gridColumns = 1
-                leadHeight = floor((usable - spacing * 4.0) * 0.27)
-                cardHeight = floor((usable - spacing * 4.0 - leadHeight) / 4.0)
-                leadSummaryLines = 2
-                cardSummaryLines = cardHeight >= 86.0 ? 2 : 1
+                cardHeight = floor((usable - spacing * 4.0) / 5.0)
+                leadHeight = cardHeight
+                leadSummaryLines = cardHeight >= 90.0 ? 2 : 1
+                cardSummaryLines = leadSummaryLines
                 leadTitleLines = 2
                 cardTitleLines = 2
             }
@@ -681,7 +687,7 @@ public enum PageChunker {
             leadTitleLines = cardTitleLines
         }
 
-        let usesTopHeroImage = clampedCount <= 2 || cardHeight >= 195.0 || (isWide && cardHeight >= 185.0)
+        let usesTopHeroImage = (clampedCount <= 2 && cardHeight >= 185.0) || cardHeight >= 200.0 || (isWide && cardHeight >= 190.0)
 
         return OverviewPanelLayout(
             count: clampedCount,

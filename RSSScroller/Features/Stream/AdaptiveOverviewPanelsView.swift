@@ -38,14 +38,15 @@ struct AdaptiveOverviewPanelsView: View {
             headerStrip(isNarrow: isNarrow)
 
             if layout.hasFullWidthLead, let lead = entries.first {
+                let leadUseTopHero = layout.usesTopHeroImage && CGFloat(layout.leadHeight) >= 185
                 wrappedPanel(entry: lead) {
                     panelCard(
                         lead,
                         height: CGFloat(layout.leadHeight),
                         titleLines: layout.leadTitleLines,
                         summaryLines: layout.leadSummaryLines,
-                        useTopHero: true,
-                        isLead: true
+                        useTopHero: leadUseTopHero,
+                        isLead: leadUseTopHero
                     )
                 }
 
@@ -283,6 +284,24 @@ struct AdaptiveOverviewPanelsView: View {
         }
     }
 
+    private var hideRepeatedSourceName: Bool {
+        (sectionSlices.count == 1 && !(sectionSlices[0].section.isTopic))
+            || store.currentDestination.feedId != nil
+    }
+
+    private func panelMetaLabel(for entry: RSSEntry) -> String {
+        if hideRepeatedSourceName {
+            if entry.isExternalAggregatorLink, let host = entry.displayHost, !host.isEmpty {
+                return host
+            }
+            if !entry.author.isEmpty && entry.author.caseInsensitiveCompare(entry.sourceTitle) != .orderedSame {
+                return entry.author
+            }
+            return "\(entry.effectiveReadingTimeMinutes)m read"
+        }
+        return entry.sourceTitle.uppercased()
+    }
+
     private func summaryText(for entry: RSSEntry, maxLength: Int) -> String {
         if let vid = entry.youtubeVideoID,
            let yt = store.youtubeSummaries[vid]?.summary,
@@ -295,6 +314,11 @@ struct AdaptiveOverviewPanelsView: View {
             maxLength: maxLength
         )
         if !editorial.isEmpty { return editorial }
+
+        // Avoid falling back to filler text when a single tweet already fits in its headline.
+        if entry.isXPost && !entry.isXCluster {
+            return ""
+        }
 
         if let reason = store.triageScores[entry.id]?.reason,
            !reason.isEmpty,
@@ -442,18 +466,25 @@ struct AdaptiveOverviewPanelsView: View {
             }
 
             VStack(alignment: .leading, spacing: height >= 200 ? 6 : 4) {
+                let metaLabel = panelMetaLabel(for: entry)
                 HStack(spacing: 5) {
-                    FeedFaviconView(feedId: entry.feedId, fallbackTitle: entry.sourceTitle, size: 13)
-                    Text(entry.sourceTitle.uppercased())
-                        .font(.system(size: 9.5, weight: .bold))
-                        .tracking(0.4)
-                        .foregroundStyle(entry.isUnread ? palette.accent : palette.metadata)
+                    if !hideRepeatedSourceName {
+                        FeedFaviconView(feedId: entry.feedId, fallbackTitle: entry.sourceTitle, size: 13)
+                    } else if entry.isUnread {
+                        Circle()
+                            .fill(palette.accent)
+                            .frame(width: 5.5, height: 5.5)
+                    }
+                    Text(metaLabel)
+                        .font(.system(size: 9.5, weight: hideRepeatedSourceName ? .semibold : .bold))
+                        .tracking(hideRepeatedSourceName ? 0.1 : 0.4)
+                        .foregroundStyle(entry.isUnread ? (hideRepeatedSourceName ? palette.metadata : palette.accent) : palette.metadata)
                         .lineLimit(1)
                     Text("· \(entry.relativeAgeString())")
                         .font(.system(size: 9.5, weight: .medium))
                         .monospacedDigit()
                         .foregroundStyle(palette.metadata)
-                    if !entry.isYouTubeVideo {
+                    if !entry.isYouTubeVideo && !hideRepeatedSourceName {
                         Text("· \(entry.effectiveReadingTimeMinutes)m")
                             .font(.system(size: 9.5, weight: .medium))
                             .monospacedDigit()
@@ -521,18 +552,19 @@ struct AdaptiveOverviewPanelsView: View {
             ? min(86, max(72, height - 26))
             : min(74, max(46, height - (isUltraCompact ? 16 : 22)))
 
-        return HStack(alignment: .center, spacing: 10) {
-            VStack(alignment: .leading, spacing: isUltraCompact ? 2 : 3.5) {
+        return HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: isUltraCompact ? 3 : 5) {
+                let metaLabel = panelMetaLabel(for: entry)
                 HStack(spacing: 4) {
                     if entry.isUnread {
                         Circle()
                             .fill(palette.accent)
                             .frame(width: 5, height: 5)
                     }
-                    Text(entry.sourceTitle.uppercased())
-                        .font(.system(size: isUltraCompact ? 9 : 9.5, weight: .bold))
-                        .tracking(0.35)
-                        .foregroundStyle(entry.isUnread ? palette.accent : palette.metadata)
+                    Text(metaLabel)
+                        .font(.system(size: isUltraCompact ? 9 : 9.5, weight: hideRepeatedSourceName ? .semibold : .bold))
+                        .tracking(hideRepeatedSourceName ? 0.1 : 0.35)
+                        .foregroundStyle(entry.isUnread ? (hideRepeatedSourceName ? palette.metadata : palette.accent) : palette.metadata)
                         .lineLimit(1)
                     Text("· \(entry.relativeAgeString())")
                         .font(.system(size: isUltraCompact ? 9 : 9.5))
@@ -570,6 +602,7 @@ struct AdaptiveOverviewPanelsView: View {
                     Text(summary)
                         .font(.system(size: isUltraCompact ? 11 : (isRoomyPanel ? 12.5 : 12)))
                         .foregroundStyle(palette.snippet)
+                        .lineSpacing(isRoomyPanel ? 2.0 : 1.0)
                         .lineLimit(isUltraCompact ? summaryLines : dynamicHorizSummaryLines)
                         .truncationMode(.tail)
                 }
@@ -598,8 +631,8 @@ struct AdaptiveOverviewPanelsView: View {
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, isUltraCompact ? 5 : 8)
+        .padding(.horizontal, 13)
+        .padding(.vertical, isUltraCompact ? 7 : 11)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 }
