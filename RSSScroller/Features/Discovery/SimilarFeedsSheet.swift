@@ -89,6 +89,7 @@ struct SimilarFeedsSheet: View {
             }
             .navigationTitle("Feeds Like This")
             .inlineNavigationBarTitle()
+            .presentationDragIndicator(.visible)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }

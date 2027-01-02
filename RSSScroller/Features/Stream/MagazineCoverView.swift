@@ -94,7 +94,7 @@ struct MagazineCoverView: View {
 
                 footerHint
             }
-            .padding(.horizontal, isClosedOrNarrow ? 12 : 14)
+            .padding(.horizontal, ClassicLayout.pageMargin(isNarrow: isClosedOrNarrow))
             .padding(.top, isClosedOrNarrow ? 6 : 10)
             .padding(.bottom, isClosedOrNarrow ? 4 : 6)
             .background(palette.background)
@@ -198,7 +198,7 @@ struct MagazineCoverView: View {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 5)
                                 .padding(.vertical, 2.5)
-                                .background(Color.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 4))
+                                .background(Color.black.opacity(0.68), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                         }
                     }
 
@@ -308,7 +308,7 @@ struct MagazineCoverView: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 3)
                             .padding(.vertical, 1)
-                            .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 3))
+                            .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
                             .padding(2)
                     }
                 }
@@ -370,7 +370,7 @@ struct MagazineCoverView: View {
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 4)
                                     .padding(.vertical, 2)
-                                    .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 3))
+                                    .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
                             }
                         }
 

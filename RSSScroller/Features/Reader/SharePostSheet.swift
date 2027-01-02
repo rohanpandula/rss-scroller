@@ -26,9 +26,9 @@ struct SharePostSheet: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 12) {
-                VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: ClassicSpace.md) {
+            HStack(alignment: .top, spacing: ClassicSpace.sm) {
+                VStack(alignment: .leading, spacing: ClassicSpace.xxs) {
                     Text("Share Post")
                         .font(.system(size: 17, weight: .bold))
                         .foregroundStyle(palette.titleUnread)
@@ -37,16 +37,19 @@ struct SharePostSheet: View {
                         .foregroundStyle(palette.snippet)
                         .lineLimit(2)
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: ClassicSpace.xxs)
                 Button {
                     dismiss()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 22))
                         .foregroundStyle(palette.metadata.opacity(0.75))
+                        .classicHitSlop(minWidth: ClassicLayout.controlCompact, minHeight: ClassicLayout.controlCompact)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Close")
+                .padding(.top, -8)
+                .padding(.trailing, -10)
             }
 
             HStack(spacing: 6) {
@@ -54,6 +57,7 @@ struct SharePostSheet: View {
                     .font(.system(size: 10.5, weight: .semibold))
                 Text(payload.summaryBadge)
                     .font(.system(size: 11.5, weight: .semibold))
+                    .monospacedDigit()
                     .lineLimit(1)
             }
             .foregroundStyle(palette.accent)
@@ -70,7 +74,7 @@ struct SharePostSheet: View {
                 dismiss()
                 onCopied(msg)
             } label: {
-                HStack(spacing: 12) {
+                HStack(spacing: ClassicSpace.sm) {
                     Image(systemName: "doc.on.doc.fill")
                         .font(.system(size: 17, weight: .semibold))
                         .frame(width: 24)
@@ -85,13 +89,14 @@ struct SharePostSheet: View {
                     Spacer()
                 }
                 .foregroundStyle(.white)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 13)
+                .padding(.horizontal, ClassicSpace.md)
+                .padding(.vertical, ClassicSpace.sm)
+                .frame(minHeight: ClassicLayout.controlPrimary)
                 .background(palette.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             .buttonStyle(EditorialPrimaryCTAButtonStyle(cornerRadius: 12))
 
-            VStack(spacing: 8) {
+            VStack(spacing: ClassicSpace.xs) {
                 ShareLink(item: payload.text, subject: Text(entry.title)) {
                     HStack(spacing: 10) {
                         Image(systemName: "square.and.arrow.up")
@@ -105,8 +110,8 @@ struct SharePostSheet: View {
                             .foregroundStyle(palette.metadata)
                     }
                     .foregroundStyle(palette.titleUnread)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 11)
+                    .padding(.horizontal, ClassicSpace.md)
+                    .frame(minHeight: ClassicLayout.controlCompact)
                     .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     .overlay {
                         RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -129,8 +134,8 @@ struct SharePostSheet: View {
                                 .foregroundStyle(palette.metadata)
                         }
                         .foregroundStyle(palette.titleUnread)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 11)
+                        .padding(.horizontal, ClassicSpace.md)
+                        .frame(minHeight: ClassicLayout.controlCompact)
                         .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         .overlay {
                             RoundedRectangle(cornerRadius: 10, style: .continuous)
@@ -143,14 +148,14 @@ struct SharePostSheet: View {
 
             Spacer(minLength: 0)
         }
-        .padding(18)
+        .padding(ClassicLayout.cardInset(isCompact: false))
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .background(palette.background)
         #if os(iOS)
-        .presentationDetents([.height(340), .medium])
+        .presentationDetents([.height(368), .medium])
         .presentationDragIndicator(.visible)
         #else
-        .frame(width: 390, height: 340)
+        .frame(width: 390, height: 368)
         #endif
     }
 }

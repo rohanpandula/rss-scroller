@@ -20,6 +20,22 @@ struct UndoBannerState: Equatable, Identifiable {
     let message: String
     let entryIDs: [Int]
     let previousStatuses: [Int: EntryStatus]
+    let createdAt: Date = Date()
+    let duration: TimeInterval = 5.0
+}
+
+private struct PendingBulkMarkRead {
+    let bannerID: UUID
+    let destination: StreamDestination
+    let userId: Int
+    let olderThan: Date?
+    let session: UUID
+}
+
+private enum ActivityOutcome {
+    case succeeded
+    case staleSession
+    case failed(String)
 }
 
 @MainActor
@@ -87,7 +103,8 @@ final class ScrollerStore {
     // Status
     var isSyncing: Bool = false
     var isLoadingStream: Bool = false
-    var isFetchingFullText: Bool = false
+    var fetchingFullTextEntryIDs: Set<Int> = []
+    var isFetchingFullText: Bool { !fetchingFullTextEntryIDs.isEmpty }
     var isConnected: Bool = true
     var lastSyncDate: Date?
     var errorBanner: String?
@@ -100,9 +117,24 @@ final class ScrollerStore {
     private let collapsedKey = "rss_scroller_collapsed_cats_v1"
     private let demoModeKey = "rss_scroller_demo_mode_v1"
     private var sessionID = UUID()
+    private var aiGeneration = UUID()
     private var streamRequestID = UUID()
     private var syncRequestID = UUID()
     private var bundleRequestID = UUID()
+    private var syncCoalescer = SyncRefreshCoalescer()
+    private var mutationGate = InFlightMutationGate()
+    private var inFlightFullTextTasks: [Int: Task<String?, Never>] = [:]
+    private var pendingDeletedStoryIDs: Set<Int> = []
+    private var pendingDeletedWatchQueryIDs: Set<Int> = []
+    private var pendingStoryUpdateRemovals: Set<Int> = []
+    private var pendingWatchHitRemovals: Set<Int> = []
+    private var watchQueryFieldRevisions: [Int: [String: Int]] = [:]
+    private var watchQueryConfirmedSensitivity: [Int: WatchSensitivity] = [:]
+    private var watchQueryConfirmedIncludeWeb: [Int: Bool] = [:]
+    private var watchQueryConfirmedMuted: [Int: Bool] = [:]
+    private var aiMutationRevision: UInt64 = 0
+    private var lastSyncedBundleRevision: UInt64 = 0
+    private var pendingBulkMarkRead: PendingBulkMarkRead?
     private var replaying = false
     private var pendingArticleID: Int?
     private var hasNotificationBaseline = false
@@ -300,7 +332,24 @@ final class ScrollerStore {
         accountConfig = cfg
         persistAccount()
         KeychainService.saveAIToken(token.trimmingCharacters(in: .whitespacesAndNewlines))
+        rotateAIGeneration()
         await refreshIntelligenceBundle()
+    }
+
+    private func rotateAIGeneration() {
+        aiGeneration = UUID()
+        bundleRequestID = UUID()
+        aiMutationRevision = 0
+        lastSyncedBundleRevision = 0
+        pendingDeletedStoryIDs.removeAll()
+        pendingDeletedWatchQueryIDs.removeAll()
+        pendingStoryUpdateRemovals.removeAll()
+        pendingWatchHitRemovals.removeAll()
+        watchQueryFieldRevisions.removeAll()
+        watchQueryConfirmedSensitivity.removeAll()
+        watchQueryConfirmedIncludeWeb.removeAll()
+        watchQueryConfirmedMuted.removeAll()
+        activityError = nil
     }
 
     func redeemPairingLink(_ raw: String, fallbackServerURL: String? = nil) async throws {
@@ -363,9 +412,15 @@ final class ScrollerStore {
 
     private func resetLibrary() {
         sessionID = UUID()
+        rotateAIGeneration()
         streamRequestID = UUID()
         syncRequestID = UUID()
-        bundleRequestID = UUID()
+        syncCoalescer.reset()
+        mutationGate.reset()
+        for task in inFlightFullTextTasks.values { task.cancel() }
+        inFlightFullTextTasks.removeAll()
+        fetchingFullTextEntryIDs.removeAll()
+        pendingBulkMarkRead = nil
         searchDebounceTask?.cancel()
         prefsPushTask?.cancel()
         undoDismissTask?.cancel()
@@ -396,7 +451,6 @@ final class ScrollerStore {
         isIndexing = false
         isSyncing = false
         isLoadingStream = false
-        isFetchingFullText = false
         pendingMutationCount = 0
         unreadStoryUpdatesCount = 0
         unreadWatchHitsCount = 0
@@ -432,58 +486,83 @@ final class ScrollerStore {
             recomputeLocalIntelligence()
             return
         }
-        guard let backend = ensureBackend() else { return }
-        let request = UUID()
-        syncRequestID = request
+        guard ensureBackend() != nil else { return }
+        switch syncCoalescer.request(triggerServerRefresh: triggerServerRefresh) {
+        case .coalesce, .queuedTrailingRefresh:
+            return
+        case .startNow:
+            break
+        }
+
+        let session = sessionID
+        var runServerRefresh = triggerServerRefresh
         isSyncing = true
-        defer { if request == syncRequestID { isSyncing = false } }
-
-        do {
-            await replayPendingMutations(using: backend)
-            guard request == syncRequestID else { return }
-            if triggerServerRefresh {
-                try await backend.refreshAllFeeds()
+        defer {
+            if session == sessionID {
+                syncCoalescer.reset()
+                isSyncing = false
             }
-            async let catsTask = backend.categories()
-            async let feedsTask = backend.feeds()
-            async let countersTask = backend.feedCounters()
+        }
 
-            let (fetchedCats, fetchedFeeds, fetchedCounters) = try await (catsTask, feedsTask, countersTask)
-            guard request == syncRequestID else { return }
-            categories = fetchedCats.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
-            feeds = fetchedFeeds.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
-            counters = fetchedCounters
-            isConnected = true
-            errorBanner = pendingMutationCount > 0 ? "Changes pending. Refresh to retry." : nil
-
-            guard await loadStream(destination: currentDestination, resetSession: true),
-                  request == syncRequestID else { return }
-            lastSyncDate = Date()
-            await persistSnapshot()
-            Task {
-                guard request == syncRequestID else { return }
-                await fetchMissingFavicons(using: backend)
-            }
-            Task {
-                guard request == syncRequestID else { return }
-                if let ai = makeAIClient(), accountConfig?.provider != .miniflux {
-                    try? await ai.ingest(entries: entries, provider: accountConfig?.provider ?? .feedly)
+        while session == sessionID {
+            guard let backend = ensureBackend() else { break }
+            let request = UUID()
+            syncRequestID = request
+            do {
+                await replayPendingMutations(using: backend)
+                guard session == sessionID, request == syncRequestID else { break }
+                if runServerRefresh {
+                    try await backend.refreshAllFeeds()
                 }
-                await refreshIntelligenceBundle()
+                async let catsTask = backend.categories()
+                async let feedsTask = backend.feeds()
+                async let countersTask = backend.feedCounters()
+
+                let (fetchedCats, fetchedFeeds, fetchedCounters) = try await (catsTask, feedsTask, countersTask)
+                guard session == sessionID, request == syncRequestID else { break }
+                categories = fetchedCats.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+                feeds = fetchedFeeds.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+                counters = fetchedCounters
+                isConnected = true
+                errorBanner = pendingMutationCount > 0 ? "Changes pending. Refresh to retry." : nil
+
+                if await loadStream(destination: currentDestination, resetSession: true),
+                   session == sessionID, request == syncRequestID {
+                    lastSyncDate = Date()
+                    await persistSnapshot()
+                    Task {
+                        guard session == sessionID, request == syncRequestID else { return }
+                        await fetchMissingFavicons(using: backend)
+                    }
+                    Task {
+                        guard session == sessionID, request == syncRequestID else { return }
+                        if let ai = makeAIClient(), accountConfig?.provider != .miniflux {
+                            try? await ai.ingest(entries: entries, provider: accountConfig?.provider ?? .feedly)
+                        }
+                        await refreshIntelligenceBundle()
+                    }
+                }
+            } catch let err as MinifluxError {
+                guard session == sessionID, request == syncRequestID else { break }
+                streamLoadFailed = true
+                isConnected = false
+                errorBanner = err.localizedDescription
+                if case .unauthorized = err {
+                    isShowingServerSetup = true
+                }
+            } catch {
+                guard session == sessionID, request == syncRequestID else { break }
+                streamLoadFailed = true
+                isConnected = false
+                errorBanner = error.localizedDescription
             }
-        } catch let err as MinifluxError {
-            guard request == syncRequestID else { return }
-            streamLoadFailed = true
-            isConnected = false
-            errorBanner = err.localizedDescription
-            if case .unauthorized = err {
-                isShowingServerSetup = true
+
+            guard session == sessionID else { break }
+            if let nextMode = syncCoalescer.finishNextMode() {
+                runServerRefresh = nextMode
+                continue
             }
-        } catch {
-            guard request == syncRequestID else { return }
-            streamLoadFailed = true
-            isConnected = false
-            errorBanner = error.localizedDescription
+            return
         }
     }
 
@@ -494,20 +573,22 @@ final class ScrollerStore {
             return
         }
         let request = UUID()
+        let capturedRevision = aiMutationRevision
+        let aiGen = aiGeneration
         bundleRequestID = request
         do {
             let bundle = try await ai.fetchBundle()
-            guard request == bundleRequestID else { return }
+            guard request == bundleRequestID, aiGen == aiGeneration else { return }
             let shouldNotify = notifyNew && hasNotificationBaseline
             let prevStoryIDs = lastKnownStoryUpdateIDs
             let prevWatchIDs = lastKnownWatchHitIDs
-            applyIntelligenceBundle(bundle)
+            let reconciled = applyIntelligenceBundle(bundle, capturedRevision: capturedRevision)
             aiConnected = true
-            try? await cacheStore.saveIntelligenceBundle(bundle)
+            try? await cacheStore.saveIntelligenceBundle(reconciled)
 
-            guard request == bundleRequestID else { return }
+            guard request == bundleRequestID, aiGen == aiGeneration else { return }
             if shouldNotify {
-                for story in bundle.followedStories {
+                for story in reconciled.followedStories {
                     for u in story.updates where !u.isRead && !prevStoryIDs.contains(u.id) {
                         NotificationService.postLocalNotification(
                             id: "story-\(u.id)",
@@ -518,7 +599,7 @@ final class ScrollerStore {
                 }
             }
             if shouldNotify {
-                for h in bundle.watchHits where !h.isRead && !prevWatchIDs.contains(h.id) {
+                for h in reconciled.watchHits where !h.isRead && !prevWatchIDs.contains(h.id) {
                     NotificationService.postLocalNotification(
                         id: "watch-\(h.id)",
                         title: h.articleTitle,
@@ -527,7 +608,7 @@ final class ScrollerStore {
                 }
             }
         } catch {
-            guard request == bundleRequestID else { return }
+            guard request == bundleRequestID, aiGen == aiGeneration else { return }
             aiConnected = false
             if clusters.isEmpty || triageScores.isEmpty {
                 recomputeLocalIntelligence()
@@ -553,17 +634,44 @@ final class ScrollerStore {
         }
     }
 
-    private func applyIntelligenceBundle(_ bundle: IntelligenceBundle) {
+    @discardableResult
+    private func applyIntelligenceBundle(_ bundle: IntelligenceBundle, capturedRevision: UInt64 = 0) -> IntelligenceBundle {
+        let isAuthoritativeAfterMutations = capturedRevision >= aiMutationRevision
+        if isAuthoritativeAfterMutations {
+            lastSyncedBundleRevision = capturedRevision
+            // Only retire tombstones once an authoritative post-mutation bundle confirms absence.
+            let incomingStoryIDs = Set(bundle.followedStories.map(\.id))
+            let incomingQueryIDs = Set(bundle.watchQueries.map(\.id))
+            pendingDeletedStoryIDs = pendingDeletedStoryIDs.filter { incomingStoryIDs.contains($0) }
+            pendingDeletedWatchQueryIDs = pendingDeletedWatchQueryIDs.filter { incomingQueryIDs.contains($0) }
+        }
+
         clusters = bundle.clusters
         triageScores = Dictionary(uniqueKeysWithValues: bundle.triageScores.map { ($0.articleId, $0) })
         var ytMap = youtubeSummaries
         for s in bundle.youtubeSummaries { ytMap[s.videoId] = s }
         youtubeSummaries = ytMap
-        followedStories = bundle.followedStories
-        unreadStoryUpdatesCount = bundle.unreadStoryUpdates
-        watchQueries = bundle.watchQueries
-        watchHits = bundle.watchHits
-        unreadWatchHitsCount = bundle.unreadWatchHits
+
+        let reconciledStories: [FollowedStory] = bundle.followedStories
+            .filter { !pendingDeletedStoryIDs.contains($0.id) }
+            .map { story in
+                var copy = story
+                if !pendingStoryUpdateRemovals.isEmpty {
+                    copy.updates.removeAll { pendingStoryUpdateRemovals.contains($0.id) }
+                    copy.unreadCount = copy.updates.filter { !$0.isRead }.count
+                }
+                return copy
+            }
+        followedStories = reconciledStories
+        unreadStoryUpdatesCount = reconciledStories.reduce(0) { $0 + $1.unreadCount }
+
+        let reconciledQueries = bundle.watchQueries.filter { !pendingDeletedWatchQueryIDs.contains($0.id) }
+        watchQueries = reconciledQueries
+        watchHits = bundle.watchHits.filter {
+            !pendingDeletedWatchQueryIDs.contains($0.queryId) && !pendingWatchHitRemovals.contains($0.id)
+        }
+        updateWatchCounts()
+
         var heroMap: [Int: URL] = [:]
         for (id, raw) in bundle.heroImages {
             if let u = URL(string: raw) { heroMap[id] = u }
@@ -572,12 +680,20 @@ final class ScrollerStore {
         aiLastIndexedAt = bundle.lastIndexedAt
 
         hasNotificationBaseline = true
-        lastKnownStoryUpdateIDs = Set(bundle.followedStories.flatMap { $0.updates.map(\.id) })
-        lastKnownWatchHitIDs = Set(bundle.watchHits.map(\.id))
+        lastKnownStoryUpdateIDs = Set(reconciledStories.flatMap { $0.updates.map(\.id) })
+        lastKnownWatchHitIDs = Set(watchHits.map(\.id))
 
         if preferences.sortOrder == .topRanked && !entries.isEmpty {
             entries = sortedEntries(entries)
         }
+
+        var reconciledBundle = bundle
+        reconciledBundle.followedStories = reconciledStories
+        reconciledBundle.unreadStoryUpdates = unreadStoryUpdatesCount
+        reconciledBundle.watchQueries = reconciledQueries
+        reconciledBundle.watchHits = watchHits
+        reconciledBundle.unreadWatchHits = unreadWatchHitsCount
+        return reconciledBundle
     }
 
     private func recomputeLocalIntelligence() {
@@ -820,13 +936,25 @@ final class ScrollerStore {
         guard isDemoMode || hasAIConnection else {
             throw MinifluxError.network("Connect an intelligence server in Settings first.")
         }
+        if followedStories.contains(where: { $0.seedArticleId == entry.id && !pendingDeletedStoryIDs.contains($0.id) }) {
+            return
+        }
+        let gateKey = "follow:\(entry.id)"
+        guard let token = mutationGate.begin(key: gateKey) else {
+            return
+        }
+        defer { mutationGate.finish(key: gateKey, token: token) }
+
         let session = sessionID
+        let aiGen = aiGeneration
         if !isDemoMode { await NotificationService.requestAuthorizationIfNeeded() }
-        guard session == sessionID else { throw CancellationError() }
+        guard session == sessionID, aiGen == aiGeneration else { throw CancellationError() }
         if let ai = makeAIClient() {
             let story = try await ai.followStory(articleId: entry.id, trackWeb: trackWeb)
-            guard session == sessionID else { throw CancellationError() }
-            followedStories.insert(story, at: 0)
+            guard session == sessionID, aiGen == aiGeneration else { throw CancellationError() }
+            if !followedStories.contains(where: { $0.id == story.id }) {
+                followedStories.insert(story, at: 0)
+            }
             Haptics.markAllSuccess()
             return
         }
@@ -843,51 +971,133 @@ final class ScrollerStore {
         Haptics.markAllSuccess()
     }
 
-    private func performActivity(_ operation: (IntelligenceClient) async throws -> Void) async -> Bool {
+    private func performActivity(_ operation: (IntelligenceClient) async throws -> Void) async -> ActivityOutcome {
         activityError = nil
         guard let ai = makeAIClient() else {
-            if !isDemoMode { activityError = "Connect an intelligence server in Settings first." }
-            return isDemoMode
+            if !isDemoMode {
+                let msg = "Connect an intelligence server in Settings first."
+                activityError = msg
+                return .failed(msg)
+            }
+            return .succeeded
         }
         let session = sessionID
+        let aiGen = aiGeneration
         do {
             try await operation(ai)
-            return session == sessionID
+            guard session == sessionID, aiGen == aiGeneration else { return .staleSession }
+            return .succeeded
         } catch {
-            if session == sessionID { activityError = error.localizedDescription }
-            return false
+            guard session == sessionID, aiGen == aiGeneration else { return .staleSession }
+            let msg = error.localizedDescription
+            activityError = msg
+            return .failed(msg)
         }
     }
 
     func unfollowStory(id: Int) async {
-        guard await performActivity({ try await $0.unfollowStory(id: id) }) else { return }
+        let gateKey = "unfollow:\(aiGeneration.uuidString):\(id)"
+        guard let token = mutationGate.begin(key: gateKey) else { return }
+        defer { mutationGate.finish(key: gateKey, token: token) }
+
+        guard let removed = followedStories.first(where: { $0.id == id }) else { return }
+        let session = sessionID
+        let aiGen = aiGeneration
+        aiMutationRevision &+= 1
+        pendingDeletedStoryIDs.insert(id)
         followedStories.removeAll { $0.id == id }
         unreadStoryUpdatesCount = followedStories.reduce(0) { $0 + $1.unreadCount }
+
+        let outcome = await performActivity { try await $0.unfollowStory(id: id) }
+        guard session == sessionID, aiGen == aiGeneration else { return }
+        switch outcome {
+        case .succeeded:
+            aiMutationRevision &+= 1
+        case .staleSession:
+            return
+        case .failed:
+            if pendingDeletedStoryIDs.remove(id) != nil,
+               !followedStories.contains(where: { $0.id == id }) {
+                followedStories.insert(removed, at: 0)
+                unreadStoryUpdatesCount = followedStories.reduce(0) { $0 + $1.unreadCount }
+            }
+        }
     }
 
     func checkFollowedStoriesNow() async {
         let session = sessionID
+        let aiGen = aiGeneration
         _ = await performActivity { ai in
             let (newUpdates, stories) = try await ai.checkStoriesNow()
-            guard session == sessionID else { return }
-            followedStories = stories
-            unreadStoryUpdatesCount = stories.reduce(0) { $0 + $1.unreadCount }
-            for u in newUpdates where !lastKnownStoryUpdateIDs.contains(u.id) {
+            guard session == sessionID, aiGen == aiGeneration else { return }
+            let reconciled = stories
+                .filter { !pendingDeletedStoryIDs.contains($0.id) }
+                .map { story -> FollowedStory in
+                    var copy = story
+                    if !pendingStoryUpdateRemovals.isEmpty {
+                        copy.updates.removeAll { pendingStoryUpdateRemovals.contains($0.id) }
+                        copy.unreadCount = copy.updates.filter { !$0.isRead }.count
+                    }
+                    return copy
+                }
+            followedStories = reconciled
+            unreadStoryUpdatesCount = reconciled.reduce(0) { $0 + $1.unreadCount }
+            for u in newUpdates where !lastKnownStoryUpdateIDs.contains(u.id) && !pendingStoryUpdateRemovals.contains(u.id) {
                 NotificationService.postLocalNotification(id: "story-\(u.id)", title: "Story update", body: u.summaryOneLine)
             }
-            lastKnownStoryUpdateIDs = Set(stories.flatMap { $0.updates.map(\.id) })
+            lastKnownStoryUpdateIDs = Set(reconciled.flatMap { $0.updates.map(\.id) })
         }
     }
 
     func markStoryUpdateFeedback(updateId: Int, notMaterial: Bool) async {
-        guard await performActivity({ try await $0.sendStoryUpdateFeedback(updateId: updateId, notMaterial: notMaterial) }) else { return }
-        for index in followedStories.indices {
-            guard let item = followedStories[index].updates.firstIndex(where: { $0.id == updateId }) else { continue }
-            if notMaterial { followedStories[index].updates.remove(at: item) }
-            else { followedStories[index].updates[item].isRead = true }
-            followedStories[index].unreadCount = followedStories[index].updates.filter { !$0.isRead }.count
+        let gateKey = "story-update:\(updateId)"
+        guard let token = mutationGate.begin(key: gateKey) else { return }
+        defer { mutationGate.finish(key: gateKey, token: token) }
+
+        var owningStoryID: Int?
+        var previousUpdate: StoryUpdate?
+        var previousWasRemoved = false
+        for sIdx in followedStories.indices {
+            if let uIdx = followedStories[sIdx].updates.firstIndex(where: { $0.id == updateId }) {
+                owningStoryID = followedStories[sIdx].id
+                previousUpdate = followedStories[sIdx].updates[uIdx]
+                if notMaterial {
+                    followedStories[sIdx].updates.remove(at: uIdx)
+                    pendingStoryUpdateRemovals.insert(updateId)
+                    previousWasRemoved = true
+                } else {
+                    followedStories[sIdx].updates[uIdx].isRead = true
+                }
+                followedStories[sIdx].unreadCount = followedStories[sIdx].updates.filter { !$0.isRead }.count
+                break
+            }
         }
         unreadStoryUpdatesCount = followedStories.reduce(0) { $0 + $1.unreadCount }
+
+        let session = sessionID
+        let aiGen = aiGeneration
+        let outcome = await performActivity { try await $0.sendStoryUpdateFeedback(updateId: updateId, notMaterial: notMaterial) }
+        guard session == sessionID, aiGen == aiGeneration else { return }
+        if case .succeeded = outcome {
+            pendingStoryUpdateRemovals.remove(updateId)
+            return
+        }
+        if case .failed = outcome {
+            pendingStoryUpdateRemovals.remove(updateId)
+            guard let owningStoryID,
+                  !pendingDeletedStoryIDs.contains(owningStoryID),
+                  let previousUpdate,
+                  let sIdx = followedStories.firstIndex(where: { $0.id == owningStoryID }) else { return }
+            if previousWasRemoved {
+                if !followedStories[sIdx].updates.contains(where: { $0.id == updateId }) {
+                    followedStories[sIdx].updates.insert(previousUpdate, at: 0)
+                }
+            } else if let uIdx = followedStories[sIdx].updates.firstIndex(where: { $0.id == updateId }) {
+                followedStories[sIdx].updates[uIdx] = previousUpdate
+            }
+            followedStories[sIdx].unreadCount = followedStories[sIdx].updates.filter { !$0.isRead }.count
+            unreadStoryUpdatesCount = followedStories.reduce(0) { $0 + $1.unreadCount }
+        }
     }
 
     // MARK: - Feature 4: Ask the Article / Video
@@ -1004,13 +1214,21 @@ final class ScrollerStore {
         guard isDemoMode || hasAIConnection else {
             throw MinifluxError.network("Connect an intelligence server in Settings first.")
         }
+        let normalized = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let gateKey = "watch-create:\(normalized)"
+        guard let token = mutationGate.begin(key: gateKey) else { return }
+        defer { mutationGate.finish(key: gateKey, token: token) }
+
         let session = sessionID
+        let aiGen = aiGeneration
         if !isDemoMode { await NotificationService.requestAuthorizationIfNeeded() }
-        guard session == sessionID else { throw CancellationError() }
+        guard session == sessionID, aiGen == aiGeneration else { throw CancellationError() }
         if let ai = makeAIClient() {
             let q = try await ai.createWatchQuery(text: text, sensitivity: sensitivity, includeWeb: includeWeb)
-            guard session == sessionID else { throw CancellationError() }
-            watchQueries.insert(q, at: 0)
+            guard session == sessionID, aiGen == aiGeneration else { throw CancellationError() }
+            if !watchQueries.contains(where: { $0.id == q.id }) {
+                watchQueries.insert(q, at: 0)
+            }
             Task { await evaluateWatchQueriesNow() }
             return
         }
@@ -1022,19 +1240,130 @@ final class ScrollerStore {
     }
 
     func updateWatchQuery(id: Int, sensitivity: WatchSensitivity? = nil, includeWeb: Bool? = nil, muted: Bool? = nil) async {
-        guard await performActivity({
+        guard !pendingDeletedWatchQueryIDs.contains(id),
+              let idx = watchQueries.firstIndex(where: { $0.id == id }) else { return }
+
+        var revMap = watchQueryFieldRevisions[id] ?? [:]
+        var sensitivityRev: Int?
+        var includeWebRev: Int?
+        var mutedRev: Int?
+
+        if let sensitivity {
+            if watchQueryConfirmedSensitivity[id] == nil {
+                watchQueryConfirmedSensitivity[id] = watchQueries[idx].sensitivity
+            }
+            let next = (revMap["sensitivity"] ?? 0) + 1
+            revMap["sensitivity"] = next
+            sensitivityRev = next
+            watchQueries[idx].sensitivity = sensitivity
+        }
+        if let includeWeb {
+            if watchQueryConfirmedIncludeWeb[id] == nil {
+                watchQueryConfirmedIncludeWeb[id] = watchQueries[idx].includeWeb
+            }
+            let next = (revMap["includeWeb"] ?? 0) + 1
+            revMap["includeWeb"] = next
+            includeWebRev = next
+            watchQueries[idx].includeWeb = includeWeb
+        }
+        if let muted {
+            if watchQueryConfirmedMuted[id] == nil {
+                watchQueryConfirmedMuted[id] = watchQueries[idx].muted
+            }
+            let next = (revMap["muted"] ?? 0) + 1
+            revMap["muted"] = next
+            mutedRev = next
+            watchQueries[idx].muted = muted
+        }
+        watchQueryFieldRevisions[id] = revMap
+
+        let session = sessionID
+        let aiGen = aiGeneration
+        let outcome = await performActivity {
             try await $0.updateWatchQuery(id: id, sensitivity: sensitivity, includeWeb: includeWeb, muted: muted)
-        }), let idx = watchQueries.firstIndex(where: { $0.id == id }) else { return }
-        if let sensitivity { watchQueries[idx].sensitivity = sensitivity }
-        if let includeWeb { watchQueries[idx].includeWeb = includeWeb }
-        if let muted { watchQueries[idx].muted = muted }
+        }
+        guard session == sessionID, aiGen == aiGeneration else { return }
+        let currentRevs = watchQueryFieldRevisions[id] ?? [:]
+        switch outcome {
+        case .succeeded:
+            if let sensitivity, let sensitivityRev, currentRevs["sensitivity"] == sensitivityRev {
+                watchQueryConfirmedSensitivity.removeValue(forKey: id)
+            } else if let sensitivity {
+                watchQueryConfirmedSensitivity[id] = sensitivity
+            }
+            if let includeWeb, let includeWebRev, currentRevs["includeWeb"] == includeWebRev {
+                watchQueryConfirmedIncludeWeb.removeValue(forKey: id)
+            } else if let includeWeb {
+                watchQueryConfirmedIncludeWeb[id] = includeWeb
+            }
+            if let muted, let mutedRev, currentRevs["muted"] == mutedRev {
+                watchQueryConfirmedMuted.removeValue(forKey: id)
+            } else if let muted {
+                watchQueryConfirmedMuted[id] = muted
+            }
+        case .staleSession:
+            return
+        case .failed:
+            // Deletion always supersedes a failing edit; rollback to last confirmed server value.
+            guard !pendingDeletedWatchQueryIDs.contains(id),
+                  let currentIdx = watchQueries.firstIndex(where: { $0.id == id }) else { return }
+            if let sensitivityRev, currentRevs["sensitivity"] == sensitivityRev,
+               let confirmed = watchQueryConfirmedSensitivity.removeValue(forKey: id) {
+                watchQueries[currentIdx].sensitivity = confirmed
+            }
+            if let includeWebRev, currentRevs["includeWeb"] == includeWebRev,
+               let confirmed = watchQueryConfirmedIncludeWeb.removeValue(forKey: id) {
+                watchQueries[currentIdx].includeWeb = confirmed
+            }
+            if let mutedRev, currentRevs["muted"] == mutedRev,
+               let confirmed = watchQueryConfirmedMuted.removeValue(forKey: id) {
+                watchQueries[currentIdx].muted = confirmed
+            }
+        }
     }
 
     func deleteWatchQuery(id: Int) async {
-        guard await performActivity({ try await $0.deleteWatchQuery(id: id) }) else { return }
+        let gateKey = "watch-delete:\(aiGeneration.uuidString):\(id)"
+        guard let token = mutationGate.begin(key: gateKey) else { return }
+        defer { mutationGate.finish(key: gateKey, token: token) }
+
+        guard let removedQuery = watchQueries.first(where: { $0.id == id }) else { return }
+        let removedHits = watchHits.filter { $0.queryId == id }
+        let session = sessionID
+        let aiGen = aiGeneration
+
+        aiMutationRevision &+= 1
+        pendingDeletedWatchQueryIDs.insert(id)
+        // Bump revisions so any in-flight updateWatchQuery failure cannot revert or resurrect.
+        var revs = watchQueryFieldRevisions[id] ?? [:]
+        revs["sensitivity"] = (revs["sensitivity"] ?? 0) + 1
+        revs["includeWeb"] = (revs["includeWeb"] ?? 0) + 1
+        revs["muted"] = (revs["muted"] ?? 0) + 1
+        watchQueryFieldRevisions[id] = revs
+        watchQueryConfirmedSensitivity.removeValue(forKey: id)
+        watchQueryConfirmedIncludeWeb.removeValue(forKey: id)
+        watchQueryConfirmedMuted.removeValue(forKey: id)
+
         watchQueries.removeAll { $0.id == id }
         watchHits.removeAll { $0.queryId == id }
         updateWatchCounts()
+
+        let outcome = await performActivity { try await $0.deleteWatchQuery(id: id) }
+        guard session == sessionID, aiGen == aiGeneration else { return }
+        switch outcome {
+        case .succeeded:
+            aiMutationRevision &+= 1
+        case .staleSession:
+            return
+        case .failed:
+            if pendingDeletedWatchQueryIDs.remove(id) != nil,
+               !watchQueries.contains(where: { $0.id == id }) {
+                watchQueries.insert(removedQuery, at: 0)
+                let existingHitIDs = Set(watchHits.map(\.id))
+                watchHits.append(contentsOf: removedHits.filter { !existingHitIDs.contains($0.id) })
+                updateWatchCounts()
+            }
+        }
     }
 
     private func updateWatchCounts() {
@@ -1049,26 +1378,61 @@ final class ScrollerStore {
 
     func evaluateWatchQueriesNow() async {
         let session = sessionID
+        let aiGen = aiGeneration
         _ = await performActivity { ai in
             let (newHits, allHits) = try await ai.evaluateWatchQueriesNow()
-            guard session == sessionID else { return }
-            watchHits = allHits
+            guard session == sessionID, aiGen == aiGeneration else { return }
+            let reconciled = allHits.filter {
+                !pendingDeletedWatchQueryIDs.contains($0.queryId) && !pendingWatchHitRemovals.contains($0.id)
+            }
+            watchHits = reconciled
             updateWatchCounts()
-            for h in newHits where !lastKnownWatchHitIDs.contains(h.id) {
+            for h in newHits where !lastKnownWatchHitIDs.contains(h.id) && !pendingDeletedWatchQueryIDs.contains(h.queryId) && !pendingWatchHitRemovals.contains(h.id) {
                 NotificationService.postLocalNotification(id: "watch-\(h.id)", title: h.articleTitle, body: h.reasonOneLine)
             }
-            lastKnownWatchHitIDs = Set(allHits.map(\.id))
+            lastKnownWatchHitIDs = Set(reconciled.map(\.id))
         }
     }
 
     func sendWatchHitFeedback(hitId: Int, good: Bool) async {
-        guard await performActivity({ try await $0.sendWatchHitFeedback(hitId: hitId, good: good) }) else { return }
-        if !good { watchHits.removeAll { $0.id == hitId } }
-        else if let idx = watchHits.firstIndex(where: { $0.id == hitId }) {
-            watchHits[idx].isRead = true
-            watchHits[idx].feedback = "good"
+        let gateKey = "watch-hit-feedback:\(hitId)"
+        guard let token = mutationGate.begin(key: gateKey) else { return }
+        defer { mutationGate.finish(key: gateKey, token: token) }
+
+        guard let existingIdx = watchHits.firstIndex(where: { $0.id == hitId }) else { return }
+        let previousHit = watchHits[existingIdx]
+        if !good {
+            pendingWatchHitRemovals.insert(hitId)
+            watchHits.remove(at: existingIdx)
+        } else {
+            watchHits[existingIdx].isRead = true
+            watchHits[existingIdx].feedback = "good"
         }
         updateWatchCounts()
+
+        let session = sessionID
+        let aiGen = aiGeneration
+        let outcome = await performActivity { try await $0.sendWatchHitFeedback(hitId: hitId, good: good) }
+        guard session == sessionID, aiGen == aiGeneration else { return }
+        switch outcome {
+        case .succeeded:
+            pendingWatchHitRemovals.remove(hitId)
+        case .staleSession:
+            return
+        case .failed:
+            pendingWatchHitRemovals.remove(hitId)
+            // Require the owning watch query to still exist so deleted-query hits never resurrect as orphans.
+            guard !pendingDeletedWatchQueryIDs.contains(previousHit.queryId),
+                  watchQueries.contains(where: { $0.id == previousHit.queryId }) else { return }
+            if !good {
+                if !watchHits.contains(where: { $0.id == hitId }) {
+                    watchHits.insert(previousHit, at: 0)
+                }
+            } else if let idx = watchHits.firstIndex(where: { $0.id == hitId }) {
+                watchHits[idx] = previousHit
+            }
+            updateWatchCounts()
+        }
     }
 
     // MARK: - Stream Loading
@@ -1276,26 +1640,50 @@ final class ScrollerStore {
     func markAllAsRead(_ request: MarkReadRequest) {
         guard request.destination == currentDestination, request.query == searchQuery else { return }
         let target = request.destination
-        let olderThan = request.cutoff
+        let effectiveCutoff = request.cutoff ?? Date()
+        // Never let a repeated Mark All bypass an active Undo window for the same scope.
+        if let pending = pendingBulkMarkRead,
+           pending.destination == target,
+           pending.session == sessionID,
+           request.query.isEmpty {
+            return
+        }
         let matching = entries.filter { entry in
             guard entry.isUnread else { return false }
-            if let olderThan { return entry.publishedAt < olderThan }
+            if let olderThan = request.cutoff { return entry.publishedAt < olderThan }
             return true
         }
         let ids = matching.map(\.id)
         if !ids.isEmpty {
-            let label = olderThan == nil ? "Marked all read" : "Marked \(ids.count) older stories read"
+            let label = request.cutoff == nil ? "Marked all read" : "Marked \(ids.count) older stories read"
             setEntriesStatus(ids, status: .read, showUndo: true, label: label)
         }
         Haptics.markAllSuccess()
 
         // Today and searches are filters on a larger provider stream. Only send their explicit IDs.
         guard target != .readLater, target != .today, request.query.isEmpty,
-              let backend = ensureBackend(), let userId = accountConfig?.userId else { return }
-        let session = sessionID
+              let userId = accountConfig?.userId, ensureBackend() != nil else { return }
+
+        // Delay the irreversible server-side bulk call until the Undo window closes, capturing
+        // effectiveCutoff at action time so newly arriving stories are never swept up later.
+        if let banner = undoBanner, !ids.isEmpty {
+            pendingBulkMarkRead = PendingBulkMarkRead(
+                bannerID: banner.id,
+                destination: target,
+                userId: userId,
+                olderThan: effectiveCutoff,
+                session: sessionID
+            )
+        } else {
+            executeBulkMarkRead(destination: target, userId: userId, olderThan: effectiveCutoff, session: sessionID)
+        }
+    }
+
+    private func executeBulkMarkRead(destination: StreamDestination, userId: Int, olderThan: Date?, session: UUID) {
+        guard session == sessionID, let backend = ensureBackend() else { return }
         Task {
             do {
-                try await backend.markAllAsRead(destination: target, userId: userId, olderThan: olderThan)
+                try await backend.markAllAsRead(destination: destination, userId: userId, olderThan: olderThan)
                 let refreshed = try await backend.feedCounters()
                 guard session == sessionID else { return }
                 counters = refreshed
@@ -1330,10 +1718,26 @@ final class ScrollerStore {
            existing.isXPost || existing.isYouTubeVideo || DiscussionDetector.detect(entry: existing) != nil {
             return existing.content
         }
-        let session = sessionID
-        isFetchingFullText = true
-        defer { if session == sessionID { isFetchingFullText = false } }
+        if let activeTask = inFlightFullTextTasks[entryID] {
+            return await activeTask.value
+        }
 
+        let session = sessionID
+        fetchingFullTextEntryIDs.insert(entryID)
+        let task = Task<String?, Never> { [weak self] in
+            guard let self else { return nil }
+            return await self.performFetchFullContent(for: entryID, session: session)
+        }
+        inFlightFullTextTasks[entryID] = task
+        let result = await task.value
+        if session == sessionID {
+            inFlightFullTextTasks.removeValue(forKey: entryID)
+            fetchingFullTextEntryIDs.remove(entryID)
+        }
+        return result
+    }
+
+    private func performFetchFullContent(for entryID: Int, session: UUID) async -> String? {
         let existingHTML = allCachedEntriesByID[entryID]?.content ?? ""
         let existingPlainCount = HTMLContentParser.extractPlainTextSnippet(html: existingHTML, maxLength: 100_000).count
 
@@ -1417,6 +1821,9 @@ final class ScrollerStore {
         guard let banner = undoBanner else { return }
         undoDismissTask?.cancel()
         undoBanner = nil
+        if pendingBulkMarkRead?.bannerID == banner.id {
+            pendingBulkMarkRead = nil
+        }
 
         var restoredUnread: [Int] = []
         for (id, prev) in banner.previousStatuses {
@@ -1434,12 +1841,37 @@ final class ScrollerStore {
         }
     }
 
+    func dismissUndoBanner() {
+        guard let banner = undoBanner else { return }
+        undoDismissTask?.cancel()
+        undoBanner = nil
+        flushPendingBulkMarkRead(for: banner.id)
+    }
+
+    private func flushPendingBulkMarkRead(for bannerID: UUID) {
+        guard let pending = pendingBulkMarkRead, pending.bannerID == bannerID else { return }
+        pendingBulkMarkRead = nil
+        executeBulkMarkRead(
+            destination: pending.destination,
+            userId: pending.userId,
+            olderThan: pending.olderThan,
+            session: pending.session
+        )
+    }
+
     private func presentUndo(_ banner: UndoBannerState) {
         undoDismissTask?.cancel()
+        if let previous = undoBanner {
+            flushPendingBulkMarkRead(for: previous.id)
+        }
         undoBanner = banner
-        undoDismissTask = Task {
-            try? await Task.sleep(for: .seconds(5))
-            if !Task.isCancelled && undoBanner?.id == banner.id { undoBanner = nil }
+        let duration = banner.duration
+        let bannerID = banner.id
+        undoDismissTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(duration))
+            guard !Task.isCancelled, let self, self.undoBanner?.id == bannerID else { return }
+            self.undoBanner = nil
+            self.flushPendingBulkMarkRead(for: bannerID)
         }
     }
 
@@ -1677,7 +2109,22 @@ final class ScrollerStore {
         guard let backend = ensureBackend() else {
             throw MinifluxError.network("Connect an account first.")
         }
+        // Normalize scheme & host only so case-sensitive feed paths remain distinct.
+        let normalizedKey: String = {
+            let trimmed = feedURL.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard var comps = URLComponents(string: trimmed) else { return trimmed }
+            comps.scheme = comps.scheme?.lowercased()
+            comps.host = comps.host?.lowercased()
+            return comps.string ?? trimmed
+        }()
+        let gateKey = "subscribe:\(normalizedKey)"
+        guard let token = mutationGate.begin(key: gateKey) else { return }
+        defer { mutationGate.finish(key: gateKey, token: token) }
+
+        let session = sessionID
         _ = try await backend.createFeed(feedURL: feedURL, categoryId: categoryId, crawler: crawler)
+        guard session == sessionID else { return }
+        syncCoalescer.markMetadataDirty()
         await syncAll(triggerServerRefresh: false)
     }
 

@@ -116,7 +116,7 @@ struct AdaptiveOverviewPanelsView: View {
                 }
             }
         }
-        .padding(.horizontal, isNarrow ? 12 : 14)
+        .padding(.horizontal, ClassicLayout.pageMargin(isNarrow: isNarrow))
         .padding(.top, isNarrow ? 6 : 10)
         .padding(.bottom, isNarrow ? 4 : 6)
         .background(palette.background)
@@ -224,6 +224,7 @@ struct AdaptiveOverviewPanelsView: View {
                         Image(systemName: "arrow.right")
                     }
                     .font(.system(size: 11, weight: .semibold))
+                    .monospacedDigit()
                     .foregroundStyle(palette.accent)
                     .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
                     .contentShape(Rectangle())
@@ -259,6 +260,7 @@ struct AdaptiveOverviewPanelsView: View {
                             .font(.system(size: 9.5, weight: .bold))
                     }
                     .font(.system(size: 11, weight: .semibold))
+                    .monospacedDigit()
                     .foregroundStyle(palette.accent)
                     .frame(minWidth: 44, minHeight: 44, alignment: .trailing)
                     .contentShape(Rectangle())
@@ -449,7 +451,7 @@ struct AdaptiveOverviewPanelsView: View {
                                     .foregroundStyle(.white)
                                     .padding(.horizontal, 5)
                                     .padding(.vertical, 2)
-                                    .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 4))
+                                    .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                             }
                         }
                         .padding(8)
@@ -498,12 +500,13 @@ struct AdaptiveOverviewPanelsView: View {
                     }
                 }
 
-                Text(entry.title)
+                Text(isLead && titleLines >= 3 ? HeadlineBalancer.balanceForEditorialDisplay(entry.title) : entry.title)
                     .font(.system(size: headlineSize, weight: .bold))
                     .foregroundStyle(entry.isUnread ? palette.titleUnread : palette.titleRead)
                     .lineLimit(titleLines)
                     .minimumScaleFactor(0.86)
                     .truncationMode(.tail)
+                    .accessibilityLabel(entry.title)
 
                 if !summary.isEmpty {
                     Text(summary)
@@ -530,8 +533,7 @@ struct AdaptiveOverviewPanelsView: View {
                         .background(palette.accentSoft, in: Capsule())
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, height >= 200 ? 10 : 8)
+            .padding(ClassicLayout.cardInset(isCompact: height < 200))
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
     }
@@ -624,15 +626,15 @@ struct AdaptiveOverviewPanelsView: View {
                                 .foregroundStyle(.white)
                                 .padding(.horizontal, 3)
                                 .padding(.vertical, 1)
-                                .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 3))
+                                .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
                                 .padding(2)
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
         }
-        .padding(.horizontal, 13)
-        .padding(.vertical, isUltraCompact ? 7 : 11)
+        .padding(.horizontal, ClassicLayout.cardInset(isCompact: isUltraCompact))
+        .padding(.vertical, isUltraCompact ? 7 : ClassicSpace.sm)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 }

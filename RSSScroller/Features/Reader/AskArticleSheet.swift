@@ -56,7 +56,7 @@ struct AskArticleSheet: View {
 
                     if !initialPassage.isEmpty {
                         HStack(alignment: .top, spacing: 10) {
-                            RoundedRectangle(cornerRadius: 1.5)
+                            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                                 .fill(palette.accent)
                                 .frame(width: 3)
                             Text("“\(initialPassage)”")
@@ -65,7 +65,7 @@ struct AskArticleSheet: View {
                                 .lineLimit(4)
                         }
                         .padding(10)
-                        .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 8))
+                        .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
 
                     // Quick 1-tap question chips
@@ -86,7 +86,7 @@ struct AskArticleSheet: View {
                                 }
                                 .padding(.horizontal, 12)
                                 .padding(.vertical, 10)
-                                .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10))
+                                .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                             }
                             .buttonStyle(.plain)
                             .disabled(isAsking)
@@ -99,7 +99,7 @@ struct AskArticleSheet: View {
                             .submitLabel(.send)
                             .onSubmit { submit(question) }
                             .padding(11)
-                            .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10))
+                            .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         Button {
                             submit(question)
                         } label: {
@@ -139,11 +139,12 @@ struct AskArticleSheet: View {
                         }
                     }
                 }
-                .padding(18)
+                .padding(ClassicLayout.cardInset(isCompact: false))
             }
             .background(palette.background)
             .navigationTitle("Grounded Q&A")
             .inlineNavigationBarTitle()
+            .presentationDragIndicator(.visible)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     if !turns.isEmpty {
@@ -213,7 +214,7 @@ struct AskArticleSheet: View {
                         }
                         .padding(10)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 8))
+                        .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
                 }
             }
@@ -245,7 +246,7 @@ struct AskArticleSheet: View {
                             }
                             .padding(10)
                             .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 8))
+                            .background(palette.accentSoft, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         }
                         .buttonStyle(.plain)
                     }

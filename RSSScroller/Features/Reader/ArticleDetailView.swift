@@ -8,6 +8,7 @@ struct ArticleDetailView: View {
 
     @Environment(ScrollerStore.self) private var store
     @Environment(\.classicPalette) private var palette
+    @Environment(\.hasSystemVerticalBar) private var hasSystemVerticalBar
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var lightboxURL: URL?
     @State private var browserURL: URL?
@@ -49,7 +50,7 @@ struct ArticleDetailView: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
+            VStack(alignment: .leading, spacing: ClassicSpace.lg) {
                 if let xPost = parsedXPost {
                     xPostContent(xPost)
                 } else {
@@ -59,9 +60,9 @@ struct ArticleDetailView: View {
                 actionFooter
             }
             .frame(maxWidth: 720, alignment: .leading)
-            .padding(.horizontal, 20)
-            .padding(.top, 10)
-            .padding(.bottom, 24)
+            .padding(.horizontal, ClassicLayout.pageMargin(isNarrow: false))
+            .padding(.top, ClassicSpace.sm)
+            .padding(.bottom, hasSystemVerticalBar ? ClassicSpace.lg : 76)
             .frame(maxWidth: .infinity)
             .contentShape(Rectangle())
             .onTapGesture(perform: onTapContent)
@@ -238,7 +239,7 @@ struct ArticleDetailView: View {
                 let isHighlighted = highlightedBlockIndices.contains(idx)
                 HStack(alignment: .top, spacing: 0) {
                     if isHighlighted {
-                        RoundedRectangle(cornerRadius: 1.5)
+                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                             .fill(palette.accent)
                             .frame(width: 3)
                             .padding(.trailing, 8)
@@ -250,7 +251,7 @@ struct ArticleDetailView: View {
                 .padding(.vertical, isHighlighted ? 4 : 0)
                 .background(
                     isHighlighted ? palette.accentSoft : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 6)
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                 )
                 .onAppear {
                     visibleBlockEnteredAt[idx] = Date()
@@ -303,7 +304,7 @@ struct ArticleDetailView: View {
                 let isHighlighted = highlightedBlockIndices.contains(idx)
                 HStack(alignment: .top, spacing: 0) {
                     if isHighlighted {
-                        RoundedRectangle(cornerRadius: 1.5)
+                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                             .fill(palette.accent)
                             .frame(width: 3)
                             .padding(.trailing, 8)
@@ -317,7 +318,7 @@ struct ArticleDetailView: View {
                 .padding(.vertical, isHighlighted ? 4 : 0)
                 .background(
                     isHighlighted ? palette.accentSoft : Color.clear,
-                    in: RoundedRectangle(cornerRadius: 6)
+                    in: RoundedRectangle(cornerRadius: 6, style: .continuous)
                 )
                 .onAppear {
                     visibleBlockEnteredAt[idx] = Date()
@@ -543,10 +544,11 @@ struct ArticleDetailView: View {
                 }
             }
 
-            Text(currentEntry.title)
+            Text(HeadlineBalancer.balanceForEditorialDisplay(currentEntry.title))
                 .font(ClassicTypography.readerFont(family: store.preferences.fontFamily, size: min(30, store.preferences.fontSize + 9), weight: .bold))
                 .foregroundStyle(palette.titleUnread)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(currentEntry.title)
 
             Text([currentEntry.author, formattedDate(currentEntry.publishedAt),
                   "\(currentEntry.effectiveReadingTimeMinutes) min read"]
@@ -736,7 +738,7 @@ struct ArticleBlockView: View {
 
         case .blockquote(_, let text):
             HStack(alignment: .top, spacing: 12) {
-                RoundedRectangle(cornerRadius: 1.5)
+                RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                     .fill(palette.accent)
                     .frame(width: 3)
                 Text(text)

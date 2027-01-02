@@ -41,14 +41,23 @@ struct PagedStackFeedView: View {
                 ? PageChunker.splitTodayHighlights(entries: entries, maxHighlights: 3)
                 : (highlights: [RSSEntry](), remainder: magazineCover.remainder)
 
-            let chromeReserve: Double = (shouldGroupBySource ? 38.0 : 0.0) + 52.0
-            let perPage = PageChunker.itemsPerPage(
-                viewportHeight: max(220.0, Double(geo.size.height) - (heroSplit.highlights.isEmpty ? 0.0 : 190.0)),
+            let chromeReserve: Double = (shouldGroupBySource ? 38.0 : 0.0) + PageChunker.pagedBarChromeReserve
+            let regularPerPage = PageChunker.itemsPerPage(
+                viewportHeight: max(220.0, Double(geo.size.height)),
                 viewportWidth: Double(geo.size.width),
                 viewMode: viewMode,
                 density: density,
                 chromeHeight: chromeReserve
             )
+            let heroFirstPageSize = heroSplit.highlights.isEmpty
+                ? regularPerPage
+                : PageChunker.itemsPerPage(
+                    viewportHeight: max(220.0, Double(geo.size.height) - 190.0),
+                    viewportWidth: Double(geo.size.width),
+                    viewMode: viewMode,
+                    density: density,
+                    chromeHeight: chromeReserve
+                )
 
             let units: [PagedUnit] = {
                 let vw = Double(geo.size.width)
@@ -103,12 +112,12 @@ struct PagedStackFeedView: View {
                     return built
                 } else {
                     let rawPages: [[RSSEntry]] = hasMagazineCover
-                        ? [magazineCover.allCoverEntries] + PageChunker.paginate(entries: magazineCover.remainder, pageSize: perPage)
+                        ? [magazineCover.allCoverEntries] + PageChunker.paginate(entries: magazineCover.remainder, pageSize: regularPerPage)
                         : buildPages(
                             highlights: heroSplit.highlights,
                             remainder: heroSplit.remainder,
-                            firstPageSize: max(1, heroSplit.highlights.isEmpty ? perPage : max(1, perPage - 2)),
-                            regularPageSize: perPage
+                            firstPageSize: max(1, heroFirstPageSize),
+                            regularPageSize: regularPerPage
                         )
                     return rawPages.enumerated().map { idx, pageEntries in
                         let isCover = hasMagazineCover && idx == 0
@@ -300,6 +309,12 @@ private struct PagedStackViewport: View {
             currentPage = 0
             dragY = 0
         }
+        .task(id: safePage) {
+            let prefetchIndex = safePage + 2
+            guard units.indices.contains(prefetchIndex) else { return }
+            let urls = units[prefetchIndex].entries.prefix(4).compactMap { store.heroImageURL(for: $0) }
+            ImageDiskCache.shared.prefetch(urls: urls, maxConcurrent: 2)
+        }
     }
 
     @ViewBuilder
@@ -317,7 +332,7 @@ private struct PagedStackViewport: View {
             if let panels = unit.adaptivePanels {
                 let isLastPage = pageIndex == totalPages - 1
                 let hasFooter = isLastPage && store.currentDestination != .readLater
-                let panelHeight = height - (totalPages > 1 ? 54 : 4)
+                let panelHeight = height - (totalPages > 1 ? CGFloat(PageChunker.pagedBarChromeReserve) : 4)
                 let panelHeaderLabel = store.currentDestination == .today ? "TOP STORIES" : "OVERVIEW"
                 AdaptiveOverviewPanelsView(
                     entries: panels,
@@ -349,7 +364,7 @@ private struct PagedStackViewport: View {
             } else if let magazineCover = unit.magazineCover {
                 MagazineCoverView(
                     cover: magazineCover,
-                    availableHeight: height - (totalPages > 1 ? 54 : 12),
+                    availableHeight: height - (totalPages > 1 ? CGFloat(PageChunker.pagedBarChromeReserve) : 12),
                     availableWidth: width,
                     totalPages: totalPages,
                     onTap: onOpenArticle,
@@ -422,7 +437,7 @@ private struct PagedStackViewport: View {
                     }
                 }
                 .padding(.horizontal, 14)
-                .padding(.bottom, totalPages > 1 ? 50 : 12)
+                .padding(.bottom, totalPages > 1 ? 62 : 12)
             }
         }
         .frame(width: width, height: height, alignment: .top)
@@ -711,7 +726,9 @@ private struct PagedStackViewport: View {
                     Image(systemName: "arrow.right")
                 }
                 .font(.system(size: 11.5, weight: .semibold))
+                .monospacedDigit()
                 .foregroundStyle(palette.accent)
+                .classicHitSlop(minWidth: 44, minHeight: 36, alignment: .trailing)
             }
             .buttonStyle(.plain)
         }
@@ -751,19 +768,23 @@ private struct PagedStackViewport: View {
             return "Page \(current + 1)"
         }()
 
+        let useCompactPageMenu = shouldGroupBySource || metrics.formFactor == .duoCover || size.width < 390
+
         return HStack(spacing: 4) {
             Button {
                 jumpToPage(current - 1, from: current, pages: pages)
             } label: {
                 Image(systemName: "chevron.left")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(current > 0 ? palette.titleUnread : palette.metadata.opacity(0.4))
-                    .frame(width: 28, height: 28)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(current == 0)
+            .accessibilityLabel("Previous page")
 
-            if shouldGroupBySource {
+            if useCompactPageMenu {
                 Menu {
                     ForEach(Array(units.enumerated()), id: \.offset) { idx, u in
                         let title: String = {
@@ -794,7 +815,7 @@ private struct PagedStackViewport: View {
                         Text(currentLabel)
                             .lineLimit(1)
                             .truncationMode(.tail)
-                            .frame(maxWidth: metrics.formFactor == .duoCover ? 146 : 168)
+                            .frame(maxWidth: metrics.formFactor == .duoCover ? 140 : 168)
                         Text("\(current + 1)/\(total)")
                             .monospacedDigit()
                             .opacity(0.82)
@@ -803,9 +824,11 @@ private struct PagedStackViewport: View {
                     }
                     .font(.system(size: 11.5, weight: .bold))
                     .foregroundStyle(.white)
-                    .padding(.horizontal, 11)
-                    .frame(height: 24)
+                    .padding(.horizontal, 12)
+                    .frame(height: 30)
                     .background(palette.accent, in: Capsule())
+                    .frame(minHeight: 44)
+                    .contentShape(Rectangle())
                 }
                 .plainMenuChrome()
             } else {
@@ -819,9 +842,11 @@ private struct PagedStackViewport: View {
                             .font(.system(size: 11, weight: active ? .bold : .medium))
                             .monospacedDigit()
                             .foregroundStyle(active ? .white : palette.badgeText)
-                            .padding(.horizontal, active ? 9 : 6)
-                            .frame(height: 24)
+                            .padding(.horizontal, active ? 10 : 7)
+                            .frame(height: 28)
                             .background(active ? palette.accent : Color.clear, in: Capsule())
+                            .frame(minWidth: 36, minHeight: 44)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
@@ -831,15 +856,17 @@ private struct PagedStackViewport: View {
                 jumpToPage(current + 1, from: current, pages: pages)
             } label: {
                 Image(systemName: "chevron.right")
-                    .font(.system(size: 11, weight: .bold))
+                    .font(.system(size: 12, weight: .bold))
                     .foregroundStyle(current + 1 < total ? palette.titleUnread : palette.metadata.opacity(0.4))
-                    .frame(width: 28, height: 28)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .disabled(current + 1 >= total)
+            .accessibilityLabel("Next page")
         }
-        .padding(.horizontal, 6)
-        .padding(.vertical, 3)
+        .padding(.horizontal, 4)
+        .frame(height: 44)
         .classicGlassChrome(in: Capsule(), interactive: true)
         .shadow(color: .black.opacity(palette.isDark ? 0.3 : 0.12), radius: 8, y: 2)
     }

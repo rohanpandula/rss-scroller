@@ -23,6 +23,7 @@ struct ArticlePagerView: View {
     @State private var isSwipingBack: Bool = false
     @State private var swipeBackBaselineX: CGFloat = 0
     @State private var swipeBackThresholdFired: Bool = false
+    @State private var swipeDismissTask: Task<Void, Never>? = nil
     #endif
 
     private struct AskContext: Identifiable {
@@ -60,35 +61,47 @@ struct ArticlePagerView: View {
                 if chromeVisible && !hasSystemVerticalBar { topBar }
                 if let entry = currentEntry {
                     #if os(iOS)
-                    ZStack(alignment: .leading) {
-                        if swipeBackOffset > 8 {
-                            HStack(spacing: 6) {
-                                Image(systemName: "chevron.left")
-                                    .font(.system(size: 13, weight: .bold))
-                                Text("Overview")
-                                    .font(.system(size: 12.5, weight: .semibold))
+                    GeometryReader { readerGeo in
+                        let width = max(1, readerGeo.size.width)
+                        let progress = min(1.0, max(0.0, swipeBackOffset / max(1, width * 0.6)))
+                        ZStack(alignment: .leading) {
+                            if swipeBackOffset > 2 {
+                                Color.black.opacity(0.28 * (1.0 - Double(progress)))
+                                    .ignoresSafeArea()
+                                    .allowsHitTesting(false)
                             }
-                            .foregroundStyle(swipeBackOffset >= 84 ? .white : palette.titleUnread)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 8)
-                            .background(
-                                swipeBackOffset >= 84 ? palette.accent : palette.elevatedBackground,
-                                in: Capsule()
-                            )
-                            .padding(.leading, 14)
-                            .opacity(min(1.0, Double(swipeBackOffset) / 64.0))
-                            .allowsHitTesting(false)
-                        }
 
-                        readerBody(for: entry)
-                            .id(entry.id)
-                            .background(palette.background)
-                            .offset(x: swipeBackOffset)
-                            .shadow(color: .black.opacity(swipeBackOffset > 2 ? 0.25 : 0), radius: 12, x: -4)
+                            if swipeBackOffset > 8 {
+                                HStack(spacing: ClassicSpace.xxs + 2) {
+                                    Image(systemName: "chevron.left")
+                                        .font(.system(size: 13, weight: .bold))
+                                    Text("Overview")
+                                        .font(.system(size: 12.5, weight: .semibold))
+                                }
+                                .foregroundStyle(swipeBackOffset >= 84 ? .white : palette.titleUnread)
+                                .padding(.horizontal, ClassicSpace.sm)
+                                .padding(.vertical, ClassicSpace.xs)
+                                .background(
+                                    swipeBackOffset >= 84 ? palette.accent : palette.elevatedBackground,
+                                    in: Capsule()
+                                )
+                                .padding(.leading, ClassicSpace.md)
+                                .opacity(min(1.0, Double(swipeBackOffset) / 64.0))
+                                .allowsHitTesting(false)
+                            }
+
+                            readerBody(for: entry)
+                                .id(entry.id)
+                                .background(palette.background)
+                                .clipShape(RoundedRectangle(cornerRadius: reduceMotion ? 0 : progress * 18, style: .continuous))
+                                .scaleEffect(reduceMotion ? 1.0 : 1.0 - progress * 0.03)
+                                .offset(x: swipeBackOffset)
+                                .shadow(color: .black.opacity(swipeBackOffset > 2 ? 0.25 : 0), radius: 12, x: -4)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .contentShape(Rectangle())
+                        .simultaneousGesture(swipeBackGesture(containerWidth: width, entryID: entry.id))
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .contentShape(Rectangle())
-                    .simultaneousGesture(swipeBackGesture)
                     #else
                     readerBody(for: entry)
                         .id(entry.id)
@@ -144,6 +157,10 @@ struct ArticlePagerView: View {
             markReadTask = nil
             noticeTask?.cancel()
             noticeTask = nil
+            #if os(iOS)
+            swipeDismissTask?.cancel()
+            swipeDismissTask = nil
+            #endif
             followNotice = nil
         }
         .onChange(of: store.activeReaderEntryID) { _, newID in
@@ -152,11 +169,23 @@ struct ArticlePagerView: View {
             }
         }
         .onChange(of: selectedID) { _, newID in
+            #if os(iOS)
+            swipeDismissTask?.cancel()
+            swipeDismissTask = nil
+            swipeBackOffset = 0
+            isSwipingBack = false
+            swipeBackBaselineX = 0
+            swipeBackThresholdFired = false
+            #endif
             guard store.activeReaderEntryID != nil, entries.contains(where: { $0.id == newID }) else { return }
             store.activeReaderEntryID = newID
             chromeVisible = true
             videoSeekSeconds = nil
             scheduleMarkRead(for: newID)
+            if let idx = entries.firstIndex(where: { $0.id == newID }), idx + 1 < entries.count,
+               let nextURL = store.heroImageURL(for: entries[idx + 1]) {
+                ImageDiskCache.shared.prefetch(urls: [nextURL], maxConcurrent: 1)
+            }
         }
         .sheet(item: $askTarget) { ctx in
             AskArticleSheet(
@@ -400,13 +429,15 @@ struct ArticlePagerView: View {
     }
 
     #if os(iOS)
-    private var swipeBackGesture: some Gesture {
+    private func swipeBackGesture(containerWidth: CGFloat, entryID: Int) -> some Gesture {
         DragGesture(minimumDistance: 14)
             .onChanged { value in
                 let dx = value.translation.width
                 let dy = value.translation.height
                 if !isSwipingBack {
                     guard dx > 0 && abs(dx) > abs(dy) * 1.4 else { return }
+                    swipeDismissTask?.cancel()
+                    swipeDismissTask = nil
                     isSwipingBack = true
                     swipeBackBaselineX = dx
                 }
@@ -430,7 +461,7 @@ struct ArticlePagerView: View {
 
                 guard wasSwiping else {
                     if swipeBackOffset != 0 {
-                        withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 360, damping: 34)) {
+                        withAnimation(ClassicMotion.feedback(reduceMotion: reduceMotion)) {
                             swipeBackOffset = 0
                         }
                     }
@@ -439,16 +470,20 @@ struct ArticlePagerView: View {
 
                 if adjusted > 84 || predictedDx > 160 || velocityX > 650 {
                     Haptics.pageSnap()
-                    withAnimation(.easeOut(duration: 0.16)) {
-                        swipeBackOffset = 420
+                    let exitTarget = max(containerWidth, 320)
+                    let duration = reduceMotion ? 0.08 : 0.16
+                    withAnimation(.easeOut(duration: duration)) {
+                        swipeBackOffset = exitTarget
                     }
-                    Task { @MainActor in
-                        try? await Task.sleep(for: .milliseconds(160))
+                    swipeDismissTask?.cancel()
+                    swipeDismissTask = Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(Int(duration * 1000)))
+                        guard !Task.isCancelled, selectedID == entryID, store.activeReaderEntryID == entryID else { return }
                         store.activeReaderEntryID = nil
                         dismiss()
                     }
                 } else {
-                    withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 360, damping: 34)) {
+                    withAnimation(ClassicMotion.feedback(reduceMotion: reduceMotion)) {
                         swipeBackOffset = 0
                     }
                 }
@@ -515,7 +550,7 @@ struct ArticlePagerView: View {
                     Image(systemName: entry.starred ? "bookmark.fill" : "bookmark")
                         .font(.system(size: 17))
                         .foregroundStyle(entry.starred ? palette.accent : palette.snippet)
-                        .frame(width: 42, height: 42)
+                        .frame(width: ClassicLayout.controlCompact, height: ClassicLayout.controlCompact)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -528,7 +563,7 @@ struct ArticlePagerView: View {
                     Image(systemName: entry.isUnread ? "circle.fill" : "circle")
                         .font(.system(size: 16))
                         .foregroundStyle(entry.isUnread ? palette.accent : palette.snippet)
-                        .frame(width: 42, height: 42)
+                        .frame(width: ClassicLayout.controlCompact, height: ClassicLayout.controlCompact)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -540,7 +575,7 @@ struct ArticlePagerView: View {
                     Image(systemName: "text.magnifyingglass")
                         .font(.system(size: 17))
                         .foregroundStyle(palette.snippet)
-                        .frame(width: 42, height: 42)
+                        .frame(width: ClassicLayout.controlCompact, height: ClassicLayout.controlCompact)
                         .contentShape(Circle())
                 }
                 .buttonStyle(.plain)
@@ -550,14 +585,14 @@ struct ArticlePagerView: View {
                     Button {
                         Task { _ = await store.fetchFullContent(for: entry.id) }
                     } label: {
-                        if store.isFetchingFullText {
+                        if store.fetchingFullTextEntryIDs.contains(entry.id) {
                             DotMatrixLoader(dotSize: 3.5, spacing: 2.5)
-                                .frame(width: 42, height: 42)
+                                .frame(width: ClassicLayout.controlCompact, height: ClassicLayout.controlCompact)
                         } else {
                             Image(systemName: "doc.plaintext")
                                 .font(.system(size: 16.5))
                                 .foregroundStyle(palette.snippet)
-                                .frame(width: 42, height: 42)
+                                .frame(width: ClassicLayout.controlCompact, height: ClassicLayout.controlCompact)
                                 .contentShape(Circle())
                         }
                     }
@@ -571,7 +606,7 @@ struct ArticlePagerView: View {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 17, weight: .semibold))
                         .foregroundStyle(palette.snippet)
-                        .frame(width: 42, height: 42)
+                        .frame(width: ClassicLayout.controlCompact, height: ClassicLayout.controlCompact)
                         .contentShape(Circle())
                 }
                 .plainMenuChrome()

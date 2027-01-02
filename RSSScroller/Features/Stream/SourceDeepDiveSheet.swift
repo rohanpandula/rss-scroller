@@ -64,7 +64,7 @@ struct SourceDeepDiveSheet: View {
                                 .foregroundStyle(.white)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 10)
-                                .background(palette.accent, in: RoundedRectangle(cornerRadius: 10))
+                                .background(palette.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
                         .buttonStyle(.plain)
                         .padding(.top, 4)
@@ -241,6 +241,7 @@ struct SourceDeepDiveSheet: View {
             .background(palette.background)
             .navigationTitle("Source Deep Dive")
             .inlineNavigationBarTitle()
+            .presentationDragIndicator(.visible)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }

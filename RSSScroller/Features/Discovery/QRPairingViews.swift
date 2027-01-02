@@ -28,7 +28,7 @@ struct QRCodeImageView: View {
                     .scaledToFit()
                     .frame(width: size, height: size)
             } else {
-                RoundedRectangle(cornerRadius: 12)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
                     .fill(Color.secondary.opacity(0.15))
                     .frame(width: size, height: size)
                     .overlay {

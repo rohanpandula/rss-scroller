@@ -66,7 +66,7 @@ struct ServerSetupView: View {
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
-                            .background(palette.accent, in: RoundedRectangle(cornerRadius: 12))
+                            .background(palette.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                         .buttonStyle(EditorialPrimaryCTAButtonStyle(cornerRadius: 12))
                         .disabled(store.isPairingInProgress || isTesting)
@@ -80,7 +80,7 @@ struct ServerSetupView: View {
                                 .foregroundStyle(palette.accent)
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 10)
-                                .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10))
+                                .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
                         .buttonStyle(.plain)
                         .disabled(store.isPairingInProgress || isTesting)
@@ -155,7 +155,7 @@ struct ServerSetupView: View {
                                 .noAutocapitalization()
                                 .autocorrectionDisabled()
                                 .padding(12)
-                                .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10))
+                                .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                         }
 
                         Divider().padding(.vertical, 4)
@@ -169,7 +169,7 @@ struct ServerSetupView: View {
                             .noAutocapitalization()
                             .autocorrectionDisabled()
                             .padding(12)
-                            .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10))
+                            .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
 
                         if let errorMessage {
                             Text(errorMessage)
@@ -191,7 +191,7 @@ struct ServerSetupView: View {
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 14)
-                            .background(palette.accent, in: RoundedRectangle(cornerRadius: 12))
+                            .background(palette.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
                         .buttonStyle(EditorialPrimaryCTAButtonStyle(cornerRadius: 12))
                         .disabled(isTesting || secret.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -206,7 +206,7 @@ struct ServerSetupView: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 12)
                                 .overlay {
-                                    RoundedRectangle(cornerRadius: 12)
+                                    RoundedRectangle(cornerRadius: 12, style: .continuous)
                                         .stroke(palette.accent.opacity(0.45), lineWidth: 1)
                                 }
                         }
@@ -223,7 +223,7 @@ struct ServerSetupView: View {
                         }
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10))
+                        .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
                 }
                 .padding(20)
@@ -297,7 +297,7 @@ struct ServerSetupView: View {
                 .urlTextInputBehavior()
                 .autocorrectionDisabled()
                 .padding(12)
-                .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10))
+                .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
     }
 

@@ -19,9 +19,12 @@ struct DiscussionReaderView: View {
 
     @Environment(ScrollerStore.self) private var store
     @Environment(\.classicPalette) private var palette
+    @Environment(\.hasSystemVerticalBar) private var hasSystemVerticalBar
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var mode: Mode = .comments
     @State private var thread: DiscussionThread?
+    @State private var threadKey: String = ""
     @State private var isLoading = false
     @State private var collapsedCommentIDs: Set<String> = []
     @State private var isSelfPostCollapsed = false
@@ -75,6 +78,7 @@ struct DiscussionReaderView: View {
                 .ignoresSafeArea()
         }
         .task(id: "\(target.kind.rawValue)-\(target.itemID)") {
+            let expectedKey = "\(target.kind.rawValue)-\(target.itemID)"
             openedAt = Date()
             maxScrollDepth = 0
             didClickLink = false
@@ -82,14 +86,19 @@ struct DiscussionReaderView: View {
             collapsedCommentIDs = []
             isSelfPostCollapsed = false
             if let cached = store.cachedDiscussion(for: target) {
+                threadKey = expectedKey
                 thread = cached
                 isLoading = false
                 return
             }
+            thread = nil
+            threadKey = expectedKey
             isLoading = true
             try? await Task.sleep(for: .milliseconds(160))
-            guard !Task.isCancelled else { return }
-            thread = await store.loadDiscussion(for: target, entry: entry)
+            guard !Task.isCancelled, threadKey == expectedKey else { return }
+            let loaded = await store.loadDiscussion(for: target, entry: entry)
+            guard !Task.isCancelled, threadKey == expectedKey else { return }
+            thread = loaded
             isLoading = false
         }
         .onDisappear {
@@ -140,7 +149,7 @@ struct DiscussionReaderView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture {
-                        withAnimation(.easeInOut(duration: 0.18)) {
+                        withAnimation(ClassicMotion.feedback(reduceMotion: reduceMotion)) {
                             mode = mode == .comments ? .article : .comments
                         }
                         if mode == .article {
@@ -161,11 +170,12 @@ struct DiscussionReaderView: View {
                         Image(systemName: "safari")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(palette.titleUnread)
-                            .frame(width: 36, height: 36)
+                            .frame(width: ClassicLayout.controlCompact, height: ClassicLayout.controlCompact)
                             .background(palette.elevatedBackground, in: Circle())
                             .overlay {
                                 Circle().stroke(palette.hairline, lineWidth: 0.75)
                             }
+                            .contentShape(Circle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Open original article in browser")
@@ -227,7 +237,7 @@ struct DiscussionReaderView: View {
     private func modeTabButton(title: String, tab: Mode) -> some View {
         let isActive = mode == tab
         return Button {
-            withAnimation(.easeInOut(duration: 0.16)) {
+            withAnimation(ClassicMotion.feedback(reduceMotion: reduceMotion)) {
                 mode = tab
             }
             if tab == .article {
@@ -252,12 +262,8 @@ struct DiscussionReaderView: View {
     @ViewBuilder
     private var commentsSurface: some View {
         if isLoading && thread == nil {
-            VStack(spacing: 10) {
-                Spacer()
-                DotMatrixLoader(label: "Loading \(target.kind.label) comments…")
-                Spacer()
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            DiscussionSkeletonView()
+                .transition(.opacity)
         } else if let thread, thread.fallbackWeb {
             VStack(spacing: 0) {
                 DiscussionWebView(url: target.commentsURL)
@@ -380,9 +386,9 @@ struct DiscussionReaderView: View {
                     .padding(.top, 12)
                 }
                 .frame(maxWidth: 720, alignment: .leading)
-                .padding(.horizontal, 14)
-                .padding(.top, 12)
-                .padding(.bottom, 88)
+                .padding(.horizontal, ClassicLayout.pageMargin(isNarrow: false))
+                .padding(.top, ClassicSpace.sm)
+                .padding(.bottom, hasSystemVerticalBar ? ClassicSpace.lg : 88)
                 .frame(maxWidth: .infinity)
             }
             .onScrollGeometryChange(for: Double.self) { geo in
@@ -464,7 +470,7 @@ struct DiscussionReaderView: View {
             if comment.depth > 0 {
                 ZStack {
                     Color.clear
-                    RoundedRectangle(cornerRadius: 1.5)
+                    RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                         .fill(railColor)
                         .frame(width: 2.5)
                 }

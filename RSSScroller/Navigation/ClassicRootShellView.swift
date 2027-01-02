@@ -8,6 +8,23 @@ struct ClassicRootShellView: View {
 
     @State private var isSidebarVisible = true
     @State private var forceFullScreenReader = false
+    @State private var isShowingCommandPalette = false
+    @State private var pendingPaletteCommandID: String? = nil
+
+    private var bareShortcutsEnabled: Bool {
+        !isShowingCommandPalette
+            && !store.isSearchActive
+            && store.pendingAskEntryID == nil
+            && !store.isShowingAddFeed
+            && !store.isShowingServerSetup
+            && !store.isShowingSettings
+            && !store.isShowingAlerts
+            && !store.isShowingFollowing
+            && !store.isShowingOrganize
+            && !store.isShowingXFeedTuning
+            && store.deepDiveEntry == nil
+            && store.similarFeedsTarget == nil
+    }
 
     private var showsFullScreenCover: Bool {
         store.activeReaderEntryID != nil && !metrics.usesTabletopSplit && (!metrics.usesSplitReaderPane || forceFullScreenReader)
@@ -158,6 +175,22 @@ struct ClassicRootShellView: View {
                 .environment(store)
                 .environment(\.classicPalette, palette)
                 .preferredColorScheme(palette.isDark ? .dark : .light)
+        }
+        .sheet(isPresented: $isShowingCommandPalette, onDismiss: {
+            if let cmd = pendingPaletteCommandID {
+                pendingPaletteCommandID = nil
+                CommandPaletteDispatcher.execute(cmd, on: store)
+            }
+        }) {
+            CommandPaletteView(isPresented: $isShowingCommandPalette) { cmdID in
+                pendingPaletteCommandID = cmdID
+            }
+            .environment(store)
+            .environment(\.classicPalette, palette)
+            .preferredColorScheme(palette.isDark ? .dark : .light)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .rssScrollerOpenCommandPalette)) { _ in
+            isShowingCommandPalette = true
         }
         #if os(iOS)
         .background(keyboardShortcutsHost)
@@ -311,38 +344,42 @@ struct ClassicRootShellView: View {
     #if os(iOS)
     private var keyboardShortcutsHost: some View {
         Group {
-            Button("") { stepSelection(by: 1) }
-                .keyboardShortcut("j", modifiers: [])
-            Button("") { stepSelection(by: -1) }
-                .keyboardShortcut("k", modifiers: [])
-            Button("") {
-                if let id = store.activeReaderEntryID { store.toggleReadStatus(for: id) }
-            }
-            .keyboardShortcut("m", modifiers: [])
-            Button("") {
-                if let id = store.activeReaderEntryID { store.toggleBookmark(for: id) }
-            }
-            .keyboardShortcut("s", modifiers: [])
-            Button("") {
-                if let id = store.activeReaderEntryID,
-                   let entry = store.allCachedEntriesByID[id] ?? store.entries.first(where: { $0.id == id }),
-                   let url = URL(string: entry.url) {
-                    PlatformBrowser.open(url)
+            Button("") { isShowingCommandPalette.toggle() }
+                .keyboardShortcut("k", modifiers: .command)
+            if bareShortcutsEnabled {
+                Button("") { stepSelection(by: 1) }
+                    .keyboardShortcut("j", modifiers: [])
+                Button("") { stepSelection(by: -1) }
+                    .keyboardShortcut("k", modifiers: [])
+                Button("") {
+                    if let id = store.activeReaderEntryID { store.toggleReadStatus(for: id) }
                 }
+                .keyboardShortcut("m", modifiers: [])
+                Button("") {
+                    if let id = store.activeReaderEntryID { store.toggleBookmark(for: id) }
+                }
+                .keyboardShortcut("s", modifiers: [])
+                Button("") {
+                    if let id = store.activeReaderEntryID,
+                       let entry = store.allCachedEntriesByID[id] ?? store.entries.first(where: { $0.id == id }),
+                       let url = URL(string: entry.url) {
+                        PlatformBrowser.open(url)
+                    }
+                }
+                .keyboardShortcut("v", modifiers: [])
+                Button("") {
+                    if let id = store.activeReaderEntryID { store.openAsk(for: id) }
+                }
+                .keyboardShortcut("a", modifiers: [])
+                Button("") { store.requestMarkAllRead() }
+                    .keyboardShortcut("a", modifiers: [.shift])
+                Button("") { store.isShowingTriage = true }
+                    .keyboardShortcut("t", modifiers: [])
+                Button("") { store.isSearchActive = true }
+                    .keyboardShortcut("/", modifiers: [])
+                Button("") { Task { await store.syncAll(triggerServerRefresh: true) } }
+                    .keyboardShortcut("r", modifiers: [])
             }
-            .keyboardShortcut("v", modifiers: [])
-            Button("") {
-                if let id = store.activeReaderEntryID { store.openAsk(for: id) }
-            }
-            .keyboardShortcut("a", modifiers: [])
-            Button("") { store.requestMarkAllRead() }
-                .keyboardShortcut("a", modifiers: [.shift])
-            Button("") { store.isShowingTriage = true }
-                .keyboardShortcut("t", modifiers: [])
-            Button("") { store.isSearchActive = true }
-                .keyboardShortcut("/", modifiers: [])
-            Button("") { Task { await store.syncAll(triggerServerRefresh: true) } }
-                .keyboardShortcut("r", modifiers: [])
         }
         .frame(width: 0, height: 0)
         .opacity(0)

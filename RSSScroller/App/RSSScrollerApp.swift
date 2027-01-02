@@ -52,6 +52,10 @@ struct RSSScrollerApp: App {
                 Button("Full Articles") { store.preferences.defaultView = .fullArticles }
                     .keyboardShortcut("4", modifiers: .command)
                 Divider()
+                Button("Quick Jump…") {
+                    NotificationCenter.default.post(name: .rssScrollerOpenCommandPalette, object: nil)
+                }
+                .keyboardShortcut("k", modifiers: .command)
                 Button("Search Stream") { store.toggleSearch() }
                     .keyboardShortcut("f", modifiers: .command)
                 Toggle("Dedupe Across Feeds", isOn: Binding(

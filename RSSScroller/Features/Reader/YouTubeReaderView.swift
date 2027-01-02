@@ -98,7 +98,7 @@ struct YouTubeReaderView: View {
                     YouTubeEmbedView(videoID: videoID, seekSeconds: activeSeekSeconds)
                         .frame(height: 248)
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .background(Color.black, in: RoundedRectangle(cornerRadius: 12))
+                        .background(Color.black, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         .id("yt-player")
 
                 VStack(alignment: .leading, spacing: 6) {
@@ -140,7 +140,7 @@ struct YouTubeReaderView: View {
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 12))
+                .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
 
                 HStack(spacing: 10) {
                     Button(action: onOpenAsk) {
@@ -148,7 +148,7 @@ struct YouTubeReaderView: View {
                             .font(.system(size: 14, weight: .semibold))
                             .foregroundStyle(.white)
                             .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(palette.accent, in: RoundedRectangle(cornerRadius: 10))
+                            .background(palette.accent, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                     }
                     .buttonStyle(.plain)
 
@@ -162,7 +162,7 @@ struct YouTubeReaderView: View {
                             .foregroundStyle(palette.titleUnread)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             .overlay {
-                                RoundedRectangle(cornerRadius: 10).stroke(palette.hairline, lineWidth: 1)
+                                RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(palette.hairline, lineWidth: 1)
                             }
                     }
                     .buttonStyle(.plain)

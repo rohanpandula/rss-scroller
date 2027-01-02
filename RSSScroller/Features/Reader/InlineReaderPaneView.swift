@@ -144,7 +144,7 @@ struct InlineReaderPaneView: View {
                 Text("Aa")
                     .font(.system(size: 14.5, weight: .bold, design: .serif))
                     .foregroundStyle(palette.titleUnread)
-                    .frame(width: 40, height: 40)
+                    .frame(width: ClassicLayout.controlCompact, height: ClassicLayout.controlCompact)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -160,7 +160,7 @@ struct InlineReaderPaneView: View {
                 Image(systemName: "arrow.up.left.and.arrow.down.right")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(palette.snippet)
-                    .frame(width: 40, height: 40)
+                    .frame(width: ClassicLayout.controlCompact, height: ClassicLayout.controlCompact)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -172,14 +172,14 @@ struct InlineReaderPaneView: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(palette.metadata)
-                    .frame(width: 40, height: 40)
+                    .frame(width: ClassicLayout.controlCompact, height: ClassicLayout.controlCompact)
                     .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Close reader pane")
         }
-        .padding(.horizontal, 10)
-        .frame(height: 46)
+        .padding(.horizontal, ClassicSpace.xs)
+        .frame(height: 48)
         .background(palette.background.opacity(0.96))
         .overlay(alignment: .bottom) {
             Rectangle().fill(palette.hairline).frame(height: 0.5)

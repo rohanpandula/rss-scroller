@@ -97,6 +97,44 @@ extension EnvironmentValues {
     }
 }
 
+// MARK: - Canonical 8pt Spacing Scale & Layout Tokens
+
+enum ClassicSpace {
+    static let xxs: CGFloat = 4
+    static let xs: CGFloat = 8
+    static let sm: CGFloat = 12   // Deliberate compact exception for ~350pt Duo Cover
+    static let md: CGFloat = 16
+    static let lg: CGFloat = 24
+    static let xl: CGFloat = 32
+}
+
+enum ClassicLayout {
+    static func pageMargin(isNarrow: Bool) -> CGFloat {
+        isNarrow ? ClassicSpace.sm : ClassicSpace.md
+    }
+
+    static func cardInset(isCompact: Bool) -> CGFloat {
+        isCompact ? ClassicSpace.sm : ClassicSpace.md
+    }
+
+    static let groupInner: CGFloat = ClassicSpace.xs
+    static let groupGap: CGFloat = ClassicSpace.lg
+    static let controlCompact: CGFloat = 44
+    static let controlPrimary: CGFloat = 48
+}
+
+extension View {
+    /// Expands a compact visual control's interactive tap region to at least 44x44pt.
+    func classicHitSlop(
+        minWidth: CGFloat = ClassicLayout.controlCompact,
+        minHeight: CGFloat = ClassicLayout.controlCompact,
+        alignment: Alignment = .center
+    ) -> some View {
+        frame(minWidth: minWidth, minHeight: minHeight, alignment: alignment)
+            .contentShape(Rectangle())
+    }
+}
+
 extension Color {
     init(hex: UInt32, opacity: Double = 1.0) {
         let r = Double((hex >> 16) & 0xFF) / 255.0

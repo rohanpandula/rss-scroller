@@ -1,6 +1,11 @@
 import Foundation
 
 public enum PageChunker {
+    /// Unified narrow viewport threshold (iPhone Duo Closed ~352pt and compact phones < 385pt).
+    public static let narrowWidthThreshold: Double = 385.0
+    /// Reserved vertical height for the floating page bar (44pt hit targets + vertical margin).
+    public static let pagedBarChromeReserve: Double = 60.0
+
     /// Calculates the exact whole number of items that fit cleanly inside a paged viewport.
     public static func itemsPerPage(
         viewportHeight: Double,
@@ -11,7 +16,7 @@ public enum PageChunker {
     ) -> Int {
         let usableHeight = max(220.0, viewportHeight - chromeHeight)
         let isWide = viewportWidth >= 680.0
-        let isNarrowDuo = viewportWidth < 385.0
+        let isNarrowDuo = viewportWidth < narrowWidthThreshold
 
         switch viewMode {
         case .titleOnly:
@@ -60,7 +65,8 @@ public enum PageChunker {
         var page: [RSSEntry] = []
         var used = 0.0
         for entry in entries {
-            let textHeight = (density == .compact ? 94.0 : 100.0) + (entry.snippet.isEmpty ? 0 : 40)
+            let summary = HTMLContentParser.extractEditorialSummary(html: entry.content, title: entry.title, maxLength: 180)
+            let textHeight = (density == .compact ? 94.0 : 100.0) + (summary.isEmpty ? 0 : 40)
             let required = textHeight + (hasImage(entry) ? imageHeight : 4) + 12
             if !page.isEmpty && (used + required > height || page.count == 3) {
                 pages.append(page)
@@ -387,12 +393,12 @@ public enum PageChunker {
         maxSectionsPerPage: Int = 4
     ) -> [PackedSectionPage] {
         guard !sections.isEmpty else { return [] }
-        let bottomChrome = 58.0
+        let bottomChrome = pagedBarChromeReserve
         let headerHeight = 34.0
         let budgetHeight = max(220.0, viewportHeight - bottomChrome)
         let compact = density == .compact
         let isWide = viewportWidth >= 680.0
-        let isNarrowDuo = viewportWidth < 385.0
+        let isNarrowDuo = viewportWidth < narrowWidthThreshold
 
         let perPage = itemsPerPage(
             viewportHeight: viewportHeight,
@@ -428,7 +434,8 @@ public enum PageChunker {
                     let imageH = isCover ? (compact ? 116.0 : 148.0) : (compact ? 148.0 : 184.0)
                     var sum = headerHeight + 14.0
                     for entry in entries {
-                        let textH = (compact ? 94.0 : 100.0) + (entry.snippet.isEmpty ? 0.0 : 40.0)
+                        let summary = HTMLContentParser.extractEditorialSummary(html: entry.content, title: entry.title, maxLength: 180)
+                        let textH = (compact ? 94.0 : 100.0) + (summary.isEmpty ? 0.0 : 40.0)
                         sum += textH + (hasImage(entry) ? imageH : 4.0) + 12.0
                     }
                     return sum
@@ -556,7 +563,7 @@ public enum PageChunker {
     ) -> Bool {
         guard !isMagazineCover, !hasHeroHighlights else { return false }
         guard viewMode == .magazine || viewMode == .cards else { return false }
-        let maxCount = (viewportWidth.map { $0 < 385.0 } ?? false) ? 4 : 6
+        let maxCount = (viewportWidth.map { $0 < narrowWidthThreshold } ?? false) ? 4 : 6
         return pageEntryCount >= 1 && pageEntryCount <= maxCount
     }
 
@@ -570,7 +577,7 @@ public enum PageChunker {
     ) -> OverviewPanelLayout {
         let clampedCount = max(1, min(6, count))
         let isWide = viewportWidth >= 480.0
-        let spacing = viewportWidth < 385.0 ? 10.0 : 12.0
+        let spacing = viewportWidth < narrowWidthThreshold ? 10.0 : 12.0
 
         let headerReserve = 30.0
         let verticalPad = 14.0

@@ -11,6 +11,7 @@ struct ArticleRowView: View {
     @Environment(ScrollerStore.self) private var store
     @Environment(\.classicPalette) private var palette
     @Environment(\.duoLayout) private var metrics
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var compact: Bool { density == .compact }
     private var isDuoCover: Bool { metrics.formFactor == .duoCover }
@@ -53,7 +54,7 @@ struct ArticleRowView: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
+                    withAnimation(ClassicMotion.feedback(reduceMotion: reduceMotion)) {
                         store.toggleClusterExpanded(cluster.clusterId)
                     }
                 } label: {
@@ -123,7 +124,7 @@ struct ArticleRowView: View {
     private var titleOnlyBody: some View {
         HStack(alignment: .top, spacing: 10) {
             // Classic unread green indicator bar
-            RoundedRectangle(cornerRadius: 1.5)
+            RoundedRectangle(cornerRadius: 1.5, style: .continuous)
                 .fill(entry.isUnread ? palette.accent : Color.clear)
                 .frame(width: 3, height: compact ? 28 : 34)
                 .padding(.top, 2)
@@ -170,7 +171,12 @@ struct ArticleRowView: View {
 
     private var magazineBody: some View {
         let label = magazineRowLabel
-        let summaryOrSnippet = ytSummary?.summary.isEmpty == false ? (ytSummary?.summary ?? "") : entry.snippet
+        let editorialSummary = HTMLContentParser.extractEditorialSummary(
+            html: entry.content,
+            title: entry.title,
+            maxLength: 220
+        )
+        let summaryOrSnippet = ytSummary?.summary.isEmpty == false ? (ytSummary?.summary ?? "") : editorialSummary
 
         return HStack(alignment: .top, spacing: isDuoCover ? 10 : 12) {
             VStack(alignment: .leading, spacing: compact ? 3 : 5) {
@@ -241,7 +247,7 @@ struct ArticleRowView: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 5)
                             .padding(.vertical, 2)
-                            .background(Color.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 4))
+                            .background(Color.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                             .padding(4)
                     }
                 }
@@ -252,14 +258,14 @@ struct ArticleRowView: View {
                     .opacity(entry.isUnread ? 1.0 : 0.6)
             }
         }
-        .padding(.horizontal, isDuoCover ? 12 : 14)
+        .padding(.horizontal, ClassicLayout.pageMargin(isNarrow: isDuoCover))
         .padding(.vertical, isDuoCover ? (compact ? 9 : 12) : (compact ? 10 : 14))
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .bottom) {
             Rectangle()
                 .fill(palette.hairline)
                 .frame(height: 0.5)
-                .padding(.leading, isDuoCover ? 12 : 14)
+                .padding(.leading, ClassicLayout.pageMargin(isNarrow: isDuoCover))
         }
     }
 
@@ -319,7 +325,11 @@ struct ArticleRowView: View {
                     .foregroundStyle(entry.isUnread ? palette.titleUnread : palette.titleRead)
                     .lineLimit(2)
 
-                let snippet = entry.snippet
+                let snippet = HTMLContentParser.extractEditorialSummary(
+                    html: entry.content,
+                    title: entry.title,
+                    maxLength: 220
+                )
                 if !snippet.isEmpty {
                     Text(snippet)
                         .font(.system(size: 13.5))
@@ -327,7 +337,7 @@ struct ArticleRowView: View {
                         .lineLimit(2)
                 }
             }
-            .padding(14)
+            .padding(ClassicLayout.cardInset(isCompact: false))
         }
         .background(palette.cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -351,6 +361,7 @@ struct ArticleRowView: View {
                         .foregroundStyle(palette.accent)
                     Text("· \(entry.relativeAgeString()) · \(entry.effectiveReadingTimeMinutes) min")
                         .font(.system(size: 12))
+                        .monospacedDigit()
                         .foregroundStyle(palette.metadata)
                 }
                 Text(entry.title)
@@ -383,8 +394,8 @@ struct ArticleRowView: View {
                 .padding(.top, 4)
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 16)
+        .padding(.horizontal, ClassicLayout.pageMargin(isNarrow: false))
+        .padding(.vertical, ClassicSpace.md)
         .overlay(alignment: .bottom) {
             Rectangle().fill(palette.hairline).frame(height: 1)
         }

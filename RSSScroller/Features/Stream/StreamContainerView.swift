@@ -61,11 +61,23 @@ struct StreamContainerView: View {
 
             ZStack(alignment: .bottom) {
                 contentBody
+                    .overlay(alignment: .top) {
+                        if (store.isLoadingStream || store.isSyncing) && !store.entries.isEmpty {
+                            StaleWhileRevalidateBar()
+                                .transition(.opacity)
+                                .allowsHitTesting(false)
+                        }
+                    }
 
                 if let undo = store.undoBanner {
-                    undoToast(undo)
-                        .padding(.bottom, store.preferences.scrollMode == .pagedStack ? 58 : 16)
-                        .transition(ClassicMotion.toastTransition(reduceMotion: reduceMotion))
+                    UndoToastView(
+                        undo: undo,
+                        onUndo: { store.performUndo() },
+                        onDismiss: { store.dismissUndoBanner() }
+                    )
+                    .id(undo.id)
+                    .padding(.bottom, store.preferences.scrollMode == .pagedStack ? 68 : ClassicSpace.md)
+                    .transition(ClassicMotion.toastTransition(reduceMotion: reduceMotion))
                 }
             }
             .animation(
@@ -202,9 +214,9 @@ struct StreamContainerView: View {
     private var topHeader: some View {
         let unread = store.unreadCount(for: store.currentDestination)
         let isNarrow = metrics.formFactor == .duoCover || metrics.width < 390
-        let btnW: CGFloat = isNarrow ? 36 : 44
-        let btnH: CGFloat = isNarrow ? 40 : 44
-        return HStack(spacing: isNarrow ? 4 : 8) {
+        let btnW: CGFloat = ClassicLayout.controlCompact
+        let btnH: CGFloat = ClassicLayout.controlCompact
+        return HStack(spacing: isNarrow ? ClassicSpace.xxs : ClassicSpace.xs) {
             Button(action: onToggleNavigation) {
                 Image(systemName: "line.3.horizontal")
                     .font(.system(size: isNarrow ? 17 : 18, weight: .medium))
@@ -231,14 +243,15 @@ struct StreamContainerView: View {
             }
             .layoutPriority(1)
 
-            Spacer(minLength: 4)
+            Spacer(minLength: ClassicSpace.xxs)
 
-            if store.currentDestination != .readLater && !store.entries.isEmpty {
+            // Keep narrow headers uncluttered so the destination title breathes; Triage stays inside overflow & vertical bar.
+            if !isNarrow && store.currentDestination != .readLater && !store.entries.isEmpty {
                 Button {
                     store.isShowingTriage = true
                 } label: {
                     Image(systemName: "rectangle.stack")
-                        .font(.system(size: isNarrow ? 15.5 : 16, weight: .medium))
+                        .font(.system(size: 16, weight: .medium))
                         .foregroundStyle(palette.snippet)
                         .frame(width: btnW, height: btnH)
                         .contentShape(Rectangle())
@@ -263,8 +276,8 @@ struct StreamContainerView: View {
 
             overflowMenu(btnW: btnW, btnH: btnH)
         }
-        .padding(.horizontal, isNarrow ? 6 : 10)
-        .padding(.vertical, 4)
+        .padding(.horizontal, isNarrow ? ClassicSpace.xs : ClassicSpace.md)
+        .padding(.vertical, ClassicSpace.xxs)
         .background(palette.background)
     }
 
@@ -386,6 +399,18 @@ struct StreamContainerView: View {
             }
 
             Section {
+                if store.currentDestination != .readLater && !store.entries.isEmpty {
+                    Button {
+                        store.isShowingTriage = true
+                    } label: {
+                        Label("Triage Mode", systemImage: "rectangle.stack")
+                    }
+                }
+                Button {
+                    NotificationCenter.default.post(name: .rssScrollerOpenCommandPalette, object: nil)
+                } label: {
+                    Label("Quick Jump…", systemImage: "command")
+                }
                 Button {
                     store.toggleSearch()
                 } label: {
@@ -419,8 +444,10 @@ struct StreamContainerView: View {
                 } label: {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(palette.metadata)
+                        .classicHitSlop(minWidth: 36, minHeight: 36)
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
             }
             Button("Cancel") {
                 store.searchQuery = ""
@@ -440,8 +467,12 @@ struct StreamContainerView: View {
     private var contentBody: some View {
         let displayEntries = store.collapsedEntries(from: store.entries)
         if store.isLoadingStream && displayEntries.isEmpty {
-            DotMatrixLoader(label: "Loading stories…")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            StreamSkeletonView(
+                viewMode: activeViewMode,
+                density: store.preferences.density,
+                isNarrow: metrics.width < CGFloat(PageChunker.narrowWidthThreshold)
+            )
+            .transition(.opacity)
         } else if displayEntries.isEmpty && store.streamLoadFailed {
             ContentUnavailableView {
                 Label("Couldn’t load stories", systemImage: "wifi.exclamationmark")
@@ -490,27 +521,6 @@ struct StreamContainerView: View {
         }
     }
 
-    private func undoToast(_ undo: UndoBannerState) -> some View {
-        HStack(spacing: 14) {
-            Text(undo.message)
-                .font(.system(size: 13.5, weight: .semibold))
-                .foregroundStyle(palette.titleUnread)
-            Spacer(minLength: 8)
-            Button("UNDO") {
-                store.performUndo()
-            }
-            .font(.system(size: 13, weight: .bold))
-            .foregroundStyle(palette.accent)
-            .frame(minHeight: 32)
-            .buttonStyle(.plain)
-        }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 10)
-        .classicGlassChrome(in: Capsule(), interactive: true)
-        .shadow(color: .black.opacity(palette.isDark ? 0.35 : 0.14), radius: 12, y: 4)
-        .padding(.horizontal, 16)
-    }
-
     private func setViewMode(_ mode: FeedViewMode) {
         if let feedId = store.currentDestination.feedId {
             store.preferences.perFeedViewOverrides[feedId] = mode
@@ -521,5 +531,109 @@ struct StreamContainerView: View {
 
     private func triggerMarkAllRead() {
         store.requestMarkAllRead()
+    }
+}
+
+private struct StaleWhileRevalidateBar: View {
+    @Environment(\.classicPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var sweep = false
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Rectangle()
+                    .fill(palette.accent.opacity(0.18))
+                if reduceMotion {
+                    Rectangle()
+                        .fill(palette.accent)
+                        .frame(width: geo.size.width * 0.45)
+                } else {
+                    Rectangle()
+                        .fill(palette.accent)
+                        .frame(width: max(56, geo.size.width * 0.28))
+                        .offset(x: sweep ? geo.size.width : -geo.size.width * 0.30)
+                        .onAppear {
+                            withAnimation(.linear(duration: 1.1).repeatForever(autoreverses: false)) {
+                                sweep = true
+                            }
+                        }
+                }
+            }
+        }
+        .frame(height: 2)
+        .clipped()
+        .accessibilityHidden(true)
+    }
+}
+
+private struct UndoToastView: View {
+    let undo: UndoBannerState
+    let onUndo: () -> Void
+    let onDismiss: () -> Void
+
+    @Environment(\.classicPalette) private var palette
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var dragY: CGFloat = 0
+    @State private var progress: CGFloat = 1.0
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: ClassicSpace.md) {
+                Text(undo.message)
+                    .font(.system(size: 13.5, weight: .semibold))
+                    .foregroundStyle(palette.titleUnread)
+                    .lineLimit(1)
+                Spacer(minLength: ClassicSpace.xs)
+                Button("UNDO", action: onUndo)
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(palette.accent)
+                    .classicHitSlop(minWidth: ClassicLayout.controlCompact, minHeight: ClassicLayout.controlCompact)
+                    .buttonStyle(.plain)
+            }
+            .padding(.leading, ClassicSpace.md)
+            .padding(.trailing, ClassicSpace.xs)
+
+            GeometryReader { geo in
+                Rectangle()
+                    .fill(palette.accent.opacity(0.85))
+                    .frame(width: geo.size.width * max(0, min(1, progress)), height: 2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: 2)
+            .padding(.horizontal, ClassicSpace.md)
+            .padding(.bottom, 4)
+        }
+        .classicGlassChrome(in: RoundedRectangle(cornerRadius: 14, style: .continuous), interactive: true)
+        .shadow(color: .black.opacity(palette.isDark ? 0.35 : 0.14), radius: 12, y: 4)
+        .padding(.horizontal, ClassicSpace.md)
+        .offset(y: max(0, dragY))
+        .gesture(
+            DragGesture(minimumDistance: 6)
+                .onChanged { value in
+                    if value.translation.height > 0 {
+                        dragY = value.translation.height
+                    }
+                }
+                .onEnded { value in
+                    if value.translation.height > 28 || value.velocity.height > 320 {
+                        onDismiss()
+                    } else {
+                        withAnimation(ClassicMotion.feedback(reduceMotion: reduceMotion)) {
+                            dragY = 0
+                        }
+                    }
+                }
+        )
+        .onAppear {
+            let elapsed = max(0, Date().timeIntervalSince(undo.createdAt))
+            let remaining = max(0, undo.duration - elapsed)
+            let startFrac = undo.duration > 0 ? CGFloat(remaining / undo.duration) : 0
+            progress = startFrac
+            guard !reduceMotion, remaining > 0.05 else { return }
+            withAnimation(.linear(duration: remaining)) {
+                progress = 0
+            }
+        }
     }
 }

@@ -59,31 +59,35 @@ struct TriageDeckView: View {
                             .background(palette.drawerBackground)
                     }
                 } else {
-                    ZStack {
-                        palette.background
+                    GeometryReader { deckGeo in
+                        ZStack {
+                            palette.background
 
-                        // Render top 3 cards stacked; drag state is isolated inside DraggableTriageCard
-                        ForEach(Array(queue.prefix(3).enumerated()).reversed(), id: \.element.id) { idx, entry in
-                            let isTop = idx == 0
-                            let card = triageCard(entry: entry)
-                                .padding(.horizontal, 16)
-                                .padding(.vertical, 14)
-                                .scaleEffect(1.0 - CGFloat(idx) * 0.035)
-                                .offset(y: CGFloat(idx) * 10)
-                                .opacity(isTop ? 1.0 : (idx == 1 ? 0.92 : 0.8))
-                            if isTop {
-                                DraggableTriageCard(
-                                    threshold: CGFloat(metrics.horizontalCardSwipeThreshold),
-                                    accentColor: palette.accent,
-                                    triggeredAction: $programDismissAction,
-                                    content: card,
-                                    onCommit: { action in commitAction(action, on: entry) }
-                                )
-                                .id(entry.id)
-                            } else {
-                                card
+                            // Render top 3 cards stacked; drag state is isolated inside DraggableTriageCard
+                            ForEach(Array(queue.prefix(3).enumerated()).reversed(), id: \.element.id) { idx, entry in
+                                let isTop = idx == 0
+                                let card = triageCard(entry: entry)
+                                    .padding(.horizontal, ClassicSpace.md)
+                                    .padding(.vertical, ClassicSpace.sm)
+                                    .scaleEffect(1.0 - CGFloat(idx) * 0.035)
+                                    .offset(y: CGFloat(idx) * 10)
+                                    .opacity(isTop ? 1.0 : (idx == 1 ? 0.92 : 0.8))
+                                if isTop {
+                                    DraggableTriageCard(
+                                        threshold: CGFloat(metrics.horizontalCardSwipeThreshold),
+                                        accentColor: palette.accent,
+                                        containerSize: deckGeo.size,
+                                        triggeredAction: $programDismissAction,
+                                        content: card,
+                                        onCommit: { action in commitAction(action, on: entry) }
+                                    )
+                                    .id(entry.id)
+                                } else {
+                                    card
+                                }
                             }
                         }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
 
@@ -107,6 +111,7 @@ struct TriageDeckView: View {
                             store.clearAllSkipBucket()
                         }
                         .font(.system(size: 13, weight: .semibold))
+                        .monospacedDigit()
                         .foregroundStyle(palette.accent)
                     }
                 }
@@ -212,7 +217,10 @@ struct TriageDeckView: View {
     }
 
     private func bucketPill(label: String, count: Int, active: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+        Button(action: {
+            programDismissAction = nil
+            action()
+        }) {
             HStack(spacing: 5) {
                 Text(label)
                     .font(.system(size: 12.5, weight: .semibold))
@@ -270,21 +278,23 @@ struct TriageDeckView: View {
                             .foregroundStyle(.white)
                             .padding(.horizontal, 7)
                             .padding(.vertical, 3)
-                            .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 5))
+                            .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 5, style: .continuous))
                             .padding(8)
                     }
                 }
             }
 
-            Text(entry.title)
+            Text(HeadlineBalancer.balanceForEditorialDisplay(entry.title))
                 .font(.system(size: 21, weight: .bold))
                 .foregroundStyle(palette.titleUnread)
                 .lineLimit(3)
                 .fixedSize(horizontal: false, vertical: true)
+                .accessibilityLabel(entry.title)
 
             if let cluster {
                 Text("\(cluster.memberIds.count) sources" + (cluster.divergenceNote.isEmpty ? "" : " · Differs: \(cluster.divergenceNote)"))
                     .font(.system(size: 12, weight: .medium))
+                    .monospacedDigit()
                     .foregroundStyle(palette.accent)
                     .lineLimit(2)
             }
@@ -324,9 +334,9 @@ struct TriageDeckView: View {
             }
             .padding(10)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10))
+            .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
-        .padding(18)
+        .padding(ClassicLayout.cardInset(isCompact: false))
         .frame(maxWidth: 520, maxHeight: metrics.formFactor == .duoUnfolded ? 560 : .infinity, alignment: .top)
         .background(palette.cardBackground)
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
@@ -357,24 +367,24 @@ struct TriageDeckView: View {
         guard !isProcessing else { return }
         isProcessing = true
         Haptics.actionThreshold()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.02) {
+        defer {
             isProcessing = false
             programDismissAction = nil
-            guard store.allCachedEntriesByID[entry.id]?.isUnread == true else { return }
-            processedCount += 1
-            switch action {
-            case .save:
-                if !entry.starred { store.toggleBookmark(for: entry.id) }
-                store.setEntriesStatus([entry.id], status: .read, showUndo: false)
-            case .skip:
-                store.recordBehavior(entryId: entry.id, eventType: .triageSkip)
-                store.setEntriesStatus([entry.id], status: .read, showUndo: true, label: "Skipped story")
-            case .read:
-                store.recordBehavior(entryId: entry.id, eventType: .triageSkim)
-                store.setEntriesStatus([entry.id], status: .read, showUndo: true, label: "Marked read")
-            }
-            if action != .save { cardUndoID = store.undoBanner?.id }
         }
+        guard store.allCachedEntriesByID[entry.id]?.isUnread == true else { return }
+        processedCount += 1
+        switch action {
+        case .save:
+            if !entry.starred { store.toggleBookmark(for: entry.id) }
+            store.setEntriesStatus([entry.id], status: .read, showUndo: false)
+        case .skip:
+            store.recordBehavior(entryId: entry.id, eventType: .triageSkip)
+            store.setEntriesStatus([entry.id], status: .read, showUndo: true, label: "Skipped story")
+        case .read:
+            store.recordBehavior(entryId: entry.id, eventType: .triageSkim)
+            store.setEntriesStatus([entry.id], status: .read, showUndo: true, label: "Marked read")
+        }
+        if action != .save { cardUndoID = store.undoBanner?.id }
     }
 
     private func bottomActionBar(for entry: RSSEntry, queue: [RSSEntry]) -> some View {
@@ -479,6 +489,7 @@ struct TriageDeckView: View {
                 .foregroundStyle(palette.titleUnread)
             Text(processedCount > 0 ? "You cleared \(processedCount) stories." : "No unread stories in this bucket.")
                 .font(.subheadline)
+                .monospacedDigit()
                 .foregroundStyle(palette.metadata)
             if selectedBucket != nil {
                 Button("View All Unread") { selectedBucket = nil }
@@ -503,12 +514,15 @@ struct TriageDeckView: View {
 private struct DraggableTriageCard<Content: View>: View {
     let threshold: CGFloat
     let accentColor: Color
+    let containerSize: CGSize
     @Binding var triggeredAction: TriageDeckView.DeckAction?
     let content: Content
     let onCommit: (TriageDeckView.DeckAction) -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var dragOffset: CGSize = .zero
     @State private var isDismissing = false
+    @State private var dismissTask: Task<Void, Never>? = nil
 
     var body: some View {
         content
@@ -517,11 +531,15 @@ private struct DraggableTriageCard<Content: View>: View {
                 dragStamp
             }
             .offset(dragOffset)
-            .rotationEffect(.degrees(Double(dragOffset.width / 22)))
+            .rotationEffect(reduceMotion ? .zero : .degrees(Double(dragOffset.width / 22)))
             .gesture(cardDragGesture)
             .onChange(of: triggeredAction) { _, action in
                 guard let action, !isDismissing else { return }
                 flyOut(action, velocity: 0)
+            }
+            .onDisappear {
+                dismissTask?.cancel()
+                dismissTask = nil
             }
     }
 
@@ -567,7 +585,7 @@ private struct DraggableTriageCard<Content: View>: View {
                 } else if dy < -105 || vy < -750 {
                     flyOut(.read, velocity: abs(vy))
                 } else {
-                    withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 360, damping: 30)) {
+                    withAnimation(ClassicMotion.feedback(reduceMotion: reduceMotion)) {
                         dragOffset = .zero
                     }
                 }
@@ -576,16 +594,21 @@ private struct DraggableTriageCard<Content: View>: View {
 
     private func flyOut(_ action: TriageDeckView.DeckAction, velocity: CGFloat) {
         isDismissing = true
+        let exitX = max(containerSize.width + 80, 460)
+        let exitY = max(containerSize.height + 80, 560)
         let target: CGSize = switch action {
-        case .save: CGSize(width: 520, height: 0)
-        case .skip: CGSize(width: -520, height: 0)
-        case .read: CGSize(width: 0, height: -640)
+        case .save: CGSize(width: exitX, height: 0)
+        case .skip: CGSize(width: -exitX, height: 0)
+        case .read: CGSize(width: 0, height: -exitY)
         }
-        let duration = velocity > 900 ? 0.13 : 0.17
+        let duration: Double = reduceMotion ? 0.08 : (velocity > 900 ? 0.13 : 0.17)
         withAnimation(.easeOut(duration: duration)) {
             dragOffset = target
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
+        dismissTask?.cancel()
+        dismissTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(Int(duration * 1000)))
+            guard !Task.isCancelled else { return }
             onCommit(action)
         }
     }

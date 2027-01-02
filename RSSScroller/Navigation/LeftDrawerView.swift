@@ -6,6 +6,7 @@ struct LeftDrawerView: View {
 
     @Environment(ScrollerStore.self) private var store
     @Environment(\.classicPalette) private var palette
+    @Environment(\.duoLayout) private var metrics
 
     var body: some View {
         VStack(spacing: 0) {
@@ -46,8 +47,9 @@ struct LeftDrawerView: View {
                             Image(systemName: "plus")
                                 .font(.system(size: 13, weight: .semibold))
                                 .foregroundStyle(palette.accent)
-                                .padding(4)
+                                .classicHitSlop(minWidth: ClassicLayout.controlCompact, minHeight: ClassicLayout.controlCompact, alignment: .trailing)
                         }
+                        .padding(.vertical, -10)
                         .accessibilityLabel("Add feed")
                     }
                     .padding(.horizontal, 16)
@@ -115,6 +117,26 @@ struct LeftDrawerView: View {
                 }
             }
             Spacer()
+            if !metrics.isCompactWidth {
+                Button {
+                    NotificationCenter.default.post(name: .rssScrollerOpenCommandPalette, object: nil)
+                } label: {
+                    Text("⌘K")
+                        .font(.system(size: 11, weight: .semibold, design: .monospaced))
+                        .foregroundStyle(palette.metadata)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 4)
+                        .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .stroke(palette.hairline, lineWidth: 0.75)
+                        }
+                        .classicHitSlop(minWidth: ClassicLayout.controlCompact, minHeight: ClassicLayout.controlCompact)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Open quick jump command palette")
+            }
+
             Button {
                 if !isSidebarMode { store.isDrawerOpen = false }
                 store.isSearchActive = true
@@ -122,8 +144,9 @@ struct LeftDrawerView: View {
                 Image(systemName: "magnifyingglass")
                     .font(.system(size: 15, weight: .medium))
                     .foregroundStyle(palette.snippet)
-                    .padding(6)
+                    .classicHitSlop(minWidth: ClassicLayout.controlCompact, minHeight: ClassicLayout.controlCompact)
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Search articles")
         }
         .padding(.horizontal, 16)
@@ -222,7 +245,7 @@ struct LeftDrawerView: View {
                     Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
                         .font(.system(size: 10.5, weight: .semibold))
                         .foregroundStyle(palette.metadata)
-                        .frame(width: 24, height: 32)
+                        .classicHitSlop(minWidth: 36, minHeight: ClassicLayout.controlCompact)
                 }
                 .accessibilityLabel(isCollapsed ? "Expand \(category.title)" : "Collapse \(category.title)")
 
@@ -410,9 +433,11 @@ struct LeftDrawerView: View {
                 Label(store.preferences.themeMode.label, systemImage: themeIcon)
                     .font(.system(size: 12.5, weight: .medium))
                     .foregroundStyle(palette.snippet)
-                    .padding(.vertical, 8)
-                    .padding(.horizontal, 8)
+                    .padding(.horizontal, ClassicSpace.xs)
+                    .frame(minHeight: ClassicLayout.controlCompact)
+                    .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Cycle theme")
 
             Spacer()
@@ -424,8 +449,9 @@ struct LeftDrawerView: View {
                 Image(systemName: "folder.badge.gearshape")
                     .font(.system(size: 15))
                     .foregroundStyle(palette.snippet)
-                    .padding(8)
+                    .classicHitSlop(minWidth: ClassicLayout.controlCompact, minHeight: ClassicLayout.controlCompact)
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Organize feeds and OPML")
 
             Button {
@@ -435,8 +461,9 @@ struct LeftDrawerView: View {
                 Image(systemName: "gearshape")
                     .font(.system(size: 15))
                     .foregroundStyle(palette.snippet)
-                    .padding(8)
+                    .classicHitSlop(minWidth: ClassicLayout.controlCompact, minHeight: ClassicLayout.controlCompact)
             }
+            .buttonStyle(.plain)
             .accessibilityLabel("Settings")
         }
         .padding(.horizontal, 8)

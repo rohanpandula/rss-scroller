@@ -191,6 +191,7 @@ struct XFeedTuningSheet: View {
             }
             .navigationTitle("For You on X")
             .inlineNavigationBarTitle()
+            .presentationDragIndicator(.visible)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
