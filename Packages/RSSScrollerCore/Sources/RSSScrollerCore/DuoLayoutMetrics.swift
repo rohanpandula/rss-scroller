@@ -45,6 +45,7 @@ public struct DuoLayoutMetrics: Sendable, Equatable {
     public let hingeAngleRadians: Double?
     public let formFactor: DuoFormFactor
     public let usesSplitReaderPane: Bool
+    public let supportsSplitDiscussion: Bool
     public let usesThreeColumnLayout: Bool
     public let usesTabletopSplit: Bool
     public let usesCoverQuickRail: Bool
@@ -93,12 +94,16 @@ public struct DuoLayoutMetrics: Sendable, Equatable {
         let usesTabletopSplit = (formFactor == .duoTabletop)
         let usesCoverQuickRail = (formFactor == .duoCover)
 
-        let usesSplitReaderPane: Bool = {
+        // Big screens dedicate 100% of the viewport to the magazine overview (no dead empty reader pane).
+        // Stories open full-screen, while HN & Reddit discussions offer Side-by-Side (Comments + Article).
+        let usesSplitReaderPane = false
+
+        let supportsSplitDiscussion: Bool = {
             switch formFactor {
             case .macDesktop:
                 return safeW >= 760
             case .padRegular:
-                return !isCompactWidth && safeW >= 760
+                return !isCompactWidth && safeW >= 680
             case .duoUnfolded:
                 return !isCompactWidth && safeW >= 680
             default:
@@ -167,6 +172,7 @@ public struct DuoLayoutMetrics: Sendable, Equatable {
             hingeAngleRadians: hingeAngleRadians,
             formFactor: formFactor,
             usesSplitReaderPane: usesSplitReaderPane,
+            supportsSplitDiscussion: supportsSplitDiscussion,
             usesThreeColumnLayout: usesThreeColumnLayout,
             usesTabletopSplit: usesTabletopSplit,
             usesCoverQuickRail: usesCoverQuickRail,

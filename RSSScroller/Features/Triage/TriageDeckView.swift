@@ -287,7 +287,7 @@ struct TriageDeckView: View {
             Text(HeadlineBalancer.balanceForEditorialDisplay(entry.title))
                 .font(.system(size: 21, weight: .bold))
                 .foregroundStyle(palette.titleUnread)
-                .lineLimit(3)
+                .lineLimit(5)
                 .fixedSize(horizontal: false, vertical: true)
                 .accessibilityLabel(entry.title)
 

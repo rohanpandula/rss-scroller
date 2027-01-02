@@ -7,7 +7,6 @@ struct ClassicRootShellView: View {
     @Environment(\.duoLayout) private var metrics
 
     @State private var isSidebarVisible = true
-    @State private var forceFullScreenReader = false
     @State private var isShowingCommandPalette = false
     @State private var pendingPaletteCommandID: String? = nil
 
@@ -27,23 +26,65 @@ struct ClassicRootShellView: View {
     }
 
     private var showsFullScreenCover: Bool {
-        store.activeReaderEntryID != nil && !metrics.usesTabletopSplit && (!metrics.usesSplitReaderPane || forceFullScreenReader)
+        #if os(iOS)
+        store.activeReaderEntryID != nil && !metrics.usesTabletopSplit
+        #else
+        false
+        #endif
+    }
+
+    private var showsMacFullWindowReader: Bool {
+        #if os(macOS)
+        store.activeReaderEntryID != nil && !metrics.usesTabletopSplit
+        #else
+        false
+        #endif
     }
 
     var body: some View {
         @Bindable var store = store
         ZStack(alignment: .leading) {
-            if metrics.usesTabletopSplit {
-                TabletopReaderView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .transition(.opacity)
-            } else if metrics.formFactor == .duoUnfolded {
-                duoUnfoldedShell
-            } else if metrics.formFactor == .macDesktop || (metrics.formFactor == .padRegular && !metrics.isCompactWidth) {
-                wideSplitShell
-            } else {
-                compactShell
+            Group {
+                if metrics.usesTabletopSplit {
+                    TabletopReaderView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .transition(.opacity)
+                } else if metrics.formFactor == .duoUnfolded {
+                    duoUnfoldedShell
+                } else if metrics.formFactor == .macDesktop || (metrics.formFactor == .padRegular && !metrics.isCompactWidth) {
+                    wideSplitShell
+                } else {
+                    compactShell
+                }
             }
+            #if os(macOS)
+            .disabled(showsMacFullWindowReader)
+            .allowsHitTesting(!showsMacFullWindowReader)
+            #endif
+
+            #if os(macOS)
+            if showsMacFullWindowReader {
+                ArticlePagerView()
+                    .environment(store)
+                    .environment(\.classicPalette, palette)
+                    .preferredColorScheme(palette.isDark ? .dark : .light)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(palette.background)
+                    .transition(.opacity)
+                    .zIndex(20)
+                    .overlay(alignment: .topLeading) {
+                        Button("") { store.activeReaderEntryID = nil }
+                            .keyboardShortcut(.cancelAction)
+                            .frame(width: 0, height: 0)
+                            .opacity(0)
+                            .accessibilityHidden(true)
+                    }
+                    .onKeyPress(.escape) {
+                        store.activeReaderEntryID = nil
+                        return .handled
+                    }
+            }
+            #endif
         }
         .background(palette.background.ignoresSafeArea())
         .confirmationDialog(
@@ -69,12 +110,7 @@ struct ClassicRootShellView: View {
             get: { showsFullScreenCover },
             set: { presented in
                 if !presented {
-                    if forceFullScreenReader && metrics.usesSplitReaderPane {
-                        forceFullScreenReader = false
-                    } else {
-                        store.activeReaderEntryID = nil
-                        forceFullScreenReader = false
-                    }
+                    store.activeReaderEntryID = nil
                 }
             }
         )) {
@@ -82,11 +118,6 @@ struct ClassicRootShellView: View {
                 .environment(store)
                 .environment(\.classicPalette, palette)
                 .preferredColorScheme(palette.isDark ? .dark : .light)
-        }
-        .onChange(of: metrics.usesSplitReaderPane) { _, canSplit in
-            if canSplit && forceFullScreenReader {
-                forceFullScreenReader = false
-            }
         }
         .sheet(item: Binding(
             get: { store.directBrowserURL.map(IdentifiableURL.init(url:)) },
@@ -197,57 +228,37 @@ struct ClassicRootShellView: View {
         #endif
     }
 
-    // MARK: - Unfolded iPhone Duo: Exact Fold-Aligned Book Split
+    // MARK: - Unfolded iPhone Duo: Full-Page Fold-Aligned Magazine
 
     private var duoUnfoldedShell: some View {
-        let leftWidth = CGFloat(metrics.leftPaneWidth)
-        let gutterWidth = CGFloat(metrics.hingeGutterWidth)
-        let drawerWidth = min(leftWidth * 0.88, 300)
+        let drawerWidth = min(CGFloat(metrics.leftPaneWidth) * 0.88, 320)
 
-        return HStack(spacing: 0) {
-            DrawerOverlayHost(
-                drawerWidth: drawerWidth,
-                isOpen: Binding(
-                    get: { store.isDrawerOpen },
-                    set: { store.isDrawerOpen = $0 }
-                ),
-                allowEdgeOpen: true,
-                parallaxFactor: 0,
-                scrimColor: palette.scrim,
-                main: StreamContainerView(onToggleNavigation: {
-                    withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 360, damping: 34)) {
-                        store.isDrawerOpen.toggle()
-                    }
-                })
-                .frame(width: leftWidth),
-                drawer: LeftDrawerView(isSidebarMode: false)
-                    .frame(width: drawerWidth)
-                    .background(palette.drawerBackground.ignoresSafeArea())
-            )
-            .frame(width: leftWidth)
-            .clipped()
-
-            ZStack {
-                palette.background
-                Rectangle()
-                    .fill(palette.hairline)
-                    .frame(width: 0.5)
-            }
-            .frame(width: gutterWidth)
-
-            InlineReaderPaneView(onExpandFullScreen: {
-                forceFullScreenReader = true
+        return DrawerOverlayHost(
+            drawerWidth: drawerWidth,
+            isOpen: Binding(
+                get: { store.isDrawerOpen },
+                set: { store.isDrawerOpen = $0 }
+            ),
+            allowEdgeOpen: store.activeReaderEntryID == nil,
+            parallaxFactor: 0,
+            scrimColor: palette.scrim,
+            main: StreamContainerView(onToggleNavigation: {
+                withAnimation(.interpolatingSpring(mass: 1.0, stiffness: 360, damping: 34)) {
+                    store.isDrawerOpen.toggle()
+                }
             })
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .clipped()
-        }
+            .frame(maxWidth: .infinity, maxHeight: .infinity),
+            drawer: LeftDrawerView(isSidebarMode: false)
+                .frame(width: drawerWidth)
+                .background(palette.drawerBackground.ignoresSafeArea())
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: - iPad 11" (Portrait 2-Col / Landscape 3-Col) & Native macOS Shell
+    // MARK: - iPad 11" & Native macOS Full-Page Magazine Shell
 
     private var wideSplitShell: some View {
         let sidebarW = CGFloat(metrics.sidebarWidth)
-        let streamW = CGFloat(metrics.leftPaneWidth)
         let showPersistentSidebar = metrics.usesThreeColumnLayout && isSidebarVisible
         let usesOverlayDrawer = !metrics.usesThreeColumnLayout
         let drawerWidth = min(296, CGFloat(metrics.width) * 0.42)
@@ -271,16 +282,7 @@ struct ClassicRootShellView: View {
                     }
                 }
             })
-            .frame(width: metrics.usesSplitReaderPane ? streamW : nil)
-            .frame(maxWidth: metrics.usesSplitReaderPane ? nil : .infinity, maxHeight: .infinity)
-
-            if metrics.usesSplitReaderPane {
-                Rectangle().fill(palette.hairline).frame(width: 0.5)
-                InlineReaderPaneView(onExpandFullScreen: {
-                    forceFullScreenReader = true
-                })
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
 
         return Group {

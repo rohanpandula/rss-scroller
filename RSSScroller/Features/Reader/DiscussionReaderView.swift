@@ -13,14 +13,17 @@ struct DiscussionReaderView: View {
 
     private enum Mode: String, CaseIterable, Identifiable {
         case comments
+        case split
         case article
         var id: String { rawValue }
     }
 
     @Environment(ScrollerStore.self) private var store
     @Environment(\.classicPalette) private var palette
+    @Environment(\.duoLayout) private var metrics
     @Environment(\.hasSystemVerticalBar) private var hasSystemVerticalBar
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage("rss_scroller_discussion_wide_mode") private var preferredWideModeRaw: String = Mode.split.rawValue
 
     @State private var mode: Mode = .comments
     @State private var thread: DiscussionThread?
@@ -55,21 +58,54 @@ struct DiscussionReaderView: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            topDiscussionHeader
+        GeometryReader { geo in
+            let canShowSideBySide = (resolvedArticleURL != nil) && (metrics.supportsSplitDiscussion && geo.size.width >= 680)
+            let effectiveMode: Mode = (!canShowSideBySide && mode == .split) ? .comments : mode
 
-            if mode == .article, let url = resolvedArticleURL {
-                if url.absoluteString == entry.url {
-                    ArticleDetailView(entry: entry, onTapContent: onTapContent, onAskPassage: onAskPassage)
+            VStack(spacing: 0) {
+                topDiscussionHeader(canShowSideBySide: canShowSideBySide, activeMode: effectiveMode)
+
+                if effectiveMode == .split, let url = resolvedArticleURL, canShowSideBySide {
+                    splitSurface(url: url, totalWidth: geo.size.width)
+                } else if effectiveMode == .article, let url = resolvedArticleURL {
+                    articleSurface(url: url)
                 } else {
-                    // A self-post and its outbound link share an entry ID, but not their content.
-                    DiscussionWebView(url: url)
+                    commentsSurface
                 }
-            } else {
-                commentsSurface
+            }
+            .background(palette.background)
+            .onChange(of: canShowSideBySide) { _, isWide in
+                if isWide {
+                    mode = Mode(rawValue: preferredWideModeRaw) ?? .split
+                } else if mode == .split {
+                    mode = .comments
+                }
+            }
+            .task(id: "\(target.kind.rawValue)-\(target.itemID)") {
+                let expectedKey = "\(target.kind.rawValue)-\(target.itemID)"
+                openedAt = Date()
+                maxScrollDepth = 0
+                didClickLink = false
+                mode = canShowSideBySide ? (Mode(rawValue: preferredWideModeRaw) ?? .split) : .comments
+                collapsedCommentIDs = []
+                isSelfPostCollapsed = false
+                if let cached = store.cachedDiscussion(for: target) {
+                    threadKey = expectedKey
+                    thread = cached
+                    isLoading = false
+                    return
+                }
+                thread = nil
+                threadKey = expectedKey
+                isLoading = true
+                try? await Task.sleep(for: .milliseconds(160))
+                guard !Task.isCancelled, threadKey == expectedKey else { return }
+                let loaded = await store.loadDiscussion(for: target, entry: entry)
+                guard !Task.isCancelled, threadKey == expectedKey else { return }
+                thread = loaded
+                isLoading = false
             }
         }
-        .background(palette.background)
         .sheet(item: Binding(
             get: { browserURL.map(IdentifiableURL.init(url:)) },
             set: { browserURL = $0?.url }
@@ -77,32 +113,8 @@ struct DiscussionReaderView: View {
             SafariView(url: wrapped.url, entersReaderIfAvailable: store.preferences.safariReaderMode, accentColor: palette.accent)
                 .ignoresSafeArea()
         }
-        .task(id: "\(target.kind.rawValue)-\(target.itemID)") {
-            let expectedKey = "\(target.kind.rawValue)-\(target.itemID)"
-            openedAt = Date()
-            maxScrollDepth = 0
-            didClickLink = false
-            mode = .comments
-            collapsedCommentIDs = []
-            isSelfPostCollapsed = false
-            if let cached = store.cachedDiscussion(for: target) {
-                threadKey = expectedKey
-                thread = cached
-                isLoading = false
-                return
-            }
-            thread = nil
-            threadKey = expectedKey
-            isLoading = true
-            try? await Task.sleep(for: .milliseconds(160))
-            guard !Task.isCancelled, threadKey == expectedKey else { return }
-            let loaded = await store.loadDiscussion(for: target, entry: entry)
-            guard !Task.isCancelled, threadKey == expectedKey else { return }
-            thread = loaded
-            isLoading = false
-        }
         .onDisappear {
-            guard mode == .comments else { return }
+            guard mode == .comments || mode == .split else { return }
             let dwell = Date().timeIntervalSince(openedAt)
             if dwell >= 15 {
                 store.recordBehavior(entryId: entry.id, eventType: .dwell, value: min(dwell, 300))
@@ -116,9 +128,42 @@ struct DiscussionReaderView: View {
         }
     }
 
+    @ViewBuilder
+    private func articleSurface(url: URL) -> some View {
+        // HN/Reddit RSS bodies contain metadata stubs ("Article URL / Comments URL / Points"),
+        // so always load the actual linked article webpage inside Side-by-Side / Article view.
+        DiscussionWebView(url: url)
+    }
+
+    private func splitSurface(url: URL, totalWidth: CGFloat) -> some View {
+        let isDuoUnfolded = metrics.formFactor == .duoUnfolded
+        let commentsWidth: CGFloat = isDuoUnfolded
+            ? CGFloat(metrics.leftPaneWidth)
+            : min(460, max(320, totalWidth * 0.44))
+        let gutterWidth: CGFloat = isDuoUnfolded ? CGFloat(metrics.hingeGutterWidth) : 1
+
+        return HStack(spacing: 0) {
+            commentsSurface
+                .frame(width: commentsWidth)
+                .clipped()
+
+            ZStack {
+                palette.background
+                Rectangle()
+                    .fill(palette.hairline)
+                    .frame(width: 0.75)
+            }
+            .frame(width: gutterWidth)
+
+            articleSurface(url: url)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+        }
+    }
+
     // MARK: - Pinned Top Article Banner & Mode Switcher
 
-    private var topDiscussionHeader: some View {
+    private func topDiscussionHeader(canShowSideBySide: Bool, activeMode: Mode) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             if let artURL = resolvedArticleURL {
                 let host = (artURL.host(percentEncoded: false) ?? "article").replacingOccurrences(of: "www.", with: "")
@@ -143,16 +188,21 @@ struct DiscussionReaderView: View {
                         Text(entry.title)
                             .font(.system(size: 14, weight: .bold))
                             .foregroundStyle(palette.titleUnread)
-                            .lineLimit(2)
+                            .lineLimit(4)
+                            .fixedSize(horizontal: false, vertical: true)
                             .multilineTextAlignment(.leading)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture {
                         withAnimation(ClassicMotion.feedback(reduceMotion: reduceMotion)) {
-                            mode = mode == .comments ? .article : .comments
+                            let next: Mode = canShowSideBySide
+                                ? (activeMode == .split ? .comments : .split)
+                                : (activeMode == .comments ? .article : .comments)
+                            mode = next
+                            if canShowSideBySide { preferredWideModeRaw = next.rawValue }
                         }
-                        if mode == .article {
+                        if mode == .article || mode == .split {
                             didClickLink = true
                             store.recordBehavior(entryId: entry.id, eventType: .linkClick, value: 1.0)
                         }
@@ -182,8 +232,11 @@ struct DiscussionReaderView: View {
                 }
 
                 HStack(spacing: 4) {
-                    modeTabButton(title: commentCountLabel, tab: .comments)
-                    modeTabButton(title: "Article", tab: .article)
+                    modeTabButton(title: commentCountLabel, tab: .comments, activeMode: activeMode, persistWide: canShowSideBySide)
+                    if canShowSideBySide {
+                        modeTabButton(title: "Side by Side", tab: .split, activeMode: activeMode, persistWide: true)
+                    }
+                    modeTabButton(title: "Article", tab: .article, activeMode: activeMode, persistWide: canShowSideBySide)
                 }
                 .padding(3)
                 .background(palette.elevatedBackground, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -222,7 +275,8 @@ struct DiscussionReaderView: View {
                 Text(entry.title)
                     .font(.system(size: 15.5, weight: .bold))
                     .foregroundStyle(palette.titleUnread)
-                    .lineLimit(2)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .padding(.horizontal, 14)
@@ -234,13 +288,16 @@ struct DiscussionReaderView: View {
         }
     }
 
-    private func modeTabButton(title: String, tab: Mode) -> some View {
-        let isActive = mode == tab
+    private func modeTabButton(title: String, tab: Mode, activeMode: Mode, persistWide: Bool) -> some View {
+        let isActive = activeMode == tab
         return Button {
             withAnimation(ClassicMotion.feedback(reduceMotion: reduceMotion)) {
                 mode = tab
+                if persistWide {
+                    preferredWideModeRaw = tab.rawValue
+                }
             }
-            if tab == .article {
+            if tab == .article || tab == .split {
                 didClickLink = true
                 store.recordBehavior(entryId: entry.id, eventType: .linkClick, value: 1.0)
             }

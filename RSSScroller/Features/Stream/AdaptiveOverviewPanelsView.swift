@@ -29,7 +29,8 @@ struct AdaptiveOverviewPanelsView: View {
             count: entries.count,
             viewportWidth: w,
             viewportHeight: h,
-            hasFooterStrip: hasFooterStrip
+            hasFooterStrip: hasFooterStrip,
+            avoidCenterCrease: metrics.formFactor == .duoUnfolded
         )
         let isNarrow = w < 385.0
         let sp = CGFloat(layout.spacing)
@@ -51,8 +52,11 @@ struct AdaptiveOverviewPanelsView: View {
                 }
 
                 let rest = Array(entries.dropFirst())
+                let gridColSpacing: CGFloat = (layout.gridColumns == 2 && metrics.formFactor == .duoUnfolded)
+                    ? CGFloat(metrics.hingeGutterWidth)
+                    : sp
                 if layout.gridColumns > 1 {
-                    let cols = Array(repeating: GridItem(.flexible(), spacing: sp), count: layout.gridColumns)
+                    let cols = Array(repeating: GridItem(.flexible(), spacing: gridColSpacing), count: layout.gridColumns)
                     LazyVGrid(columns: cols, spacing: sp) {
                         ForEach(rest) { entry in
                             wrappedPanel(entry: entry) {
@@ -84,7 +88,10 @@ struct AdaptiveOverviewPanelsView: View {
                     }
                 }
             } else if layout.gridColumns > 1 {
-                let cols = Array(repeating: GridItem(.flexible(), spacing: sp), count: layout.gridColumns)
+                let gridColSpacing: CGFloat = (layout.gridColumns == 2 && metrics.formFactor == .duoUnfolded)
+                    ? CGFloat(metrics.hingeGutterWidth)
+                    : sp
+                let cols = Array(repeating: GridItem(.flexible(), spacing: gridColSpacing), count: layout.gridColumns)
                 LazyVGrid(columns: cols, spacing: sp) {
                     ForEach(entries) { entry in
                         wrappedPanel(entry: entry) {
@@ -400,12 +407,12 @@ struct AdaptiveOverviewPanelsView: View {
         isLead: Bool
     ) -> some View {
         let imageHeight: CGFloat = mediaURL != nil
-            ? min(height * 0.44, max(76, height - (isLead ? 126 : 112)))
+            ? min(height * 0.38, max(72, height - (isLead ? 132 : 118)))
             : 0
         let headlineSize: CGFloat = isLead && height >= 260 ? 19 : (height >= 210 ? 16.5 : 14.5)
         let summarySize: CGFloat = height >= 260 ? 14 : (height >= 200 ? 13 : 12.25)
-        let remainingForSummary = height - imageHeight - 108 - (CGFloat(titleLines) * headlineSize * 0.9)
-        let dynamicSummaryLines = max(summaryLines, Int(floor(max(40, remainingForSummary) / (summarySize * 1.38))))
+        let remainingForSummary = height - imageHeight - 114 - (CGFloat(max(4, titleLines)) * headlineSize * 0.88)
+        let dynamicSummaryLines = max(summaryLines, Int(floor(max(36, remainingForSummary) / (summarySize * 1.38))))
 
         return VStack(alignment: .leading, spacing: 0) {
             if let mediaURL {
@@ -503,9 +510,10 @@ struct AdaptiveOverviewPanelsView: View {
                 Text(isLead && titleLines >= 3 ? HeadlineBalancer.balanceForEditorialDisplay(entry.title) : entry.title)
                     .font(.system(size: headlineSize, weight: .bold))
                     .foregroundStyle(entry.isUnread ? palette.titleUnread : palette.titleRead)
-                    .lineLimit(titleLines)
-                    .minimumScaleFactor(0.86)
-                    .truncationMode(.tail)
+                    .lineLimit(max(4, titleLines))
+                    .minimumScaleFactor(0.88)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .layoutPriority(2)
                     .accessibilityLabel(entry.title)
 
                 if !summary.isEmpty {
@@ -515,6 +523,7 @@ struct AdaptiveOverviewPanelsView: View {
                         .lineSpacing(height >= 220 ? 2.5 : 1.5)
                         .lineLimit(dynamicSummaryLines)
                         .truncationMode(.tail)
+                        .layoutPriority(0)
                 }
 
                 Spacer(minLength: 0)
@@ -551,90 +560,98 @@ struct AdaptiveOverviewPanelsView: View {
         let isUltraCompact = height < 90
         let isRoomyPanel = height >= 120
         let thumbDim: CGFloat = isRoomyPanel
-            ? min(86, max(72, height - 26))
-            : min(74, max(46, height - (isUltraCompact ? 16 : 22)))
+            ? min(64, max(50, height - 74))
+            : min(50, max(40, height - 48))
+        let effectiveTitleLines = isUltraCompact ? 3 : max(4, titleLines)
+        let summaryBudgetLines = max(1, min(isRoomyPanel ? 4 : 2, summaryLines))
+        let metaLabel = panelMetaLabel(for: entry)
 
-        return HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: isUltraCompact ? 3 : 5) {
-                let metaLabel = panelMetaLabel(for: entry)
-                HStack(spacing: 4) {
-                    if entry.isUnread {
-                        Circle()
-                            .fill(palette.accent)
-                            .frame(width: 5, height: 5)
-                    }
-                    Text(metaLabel)
-                        .font(.system(size: isUltraCompact ? 9 : 9.5, weight: hideRepeatedSourceName ? .semibold : .bold))
-                        .tracking(hideRepeatedSourceName ? 0.1 : 0.35)
-                        .foregroundStyle(entry.isUnread ? (hideRepeatedSourceName ? palette.metadata : palette.accent) : palette.metadata)
-                        .lineLimit(1)
-                    Text("· \(entry.relativeAgeString())")
-                        .font(.system(size: isUltraCompact ? 9 : 9.5))
+        return VStack(alignment: .leading, spacing: isUltraCompact ? 4 : 6) {
+            HStack(spacing: 4) {
+                if entry.isUnread {
+                    Circle()
+                        .fill(palette.accent)
+                        .frame(width: 5, height: 5)
+                }
+                Text(metaLabel)
+                    .font(.system(size: isUltraCompact ? 9 : 9.5, weight: hideRepeatedSourceName ? .semibold : .bold))
+                    .tracking(hideRepeatedSourceName ? 0.1 : 0.35)
+                    .foregroundStyle(entry.isUnread ? (hideRepeatedSourceName ? palette.metadata : palette.accent) : palette.metadata)
+                    .lineLimit(1)
+                Text("· \(entry.relativeAgeString())")
+                    .font(.system(size: isUltraCompact ? 9 : 9.5))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.metadata)
+                if let cluster, cluster.memberIds.count >= 2 {
+                    Text("· \(cluster.memberIds.count)")
+                        .font(.system(size: 9, weight: .bold))
                         .monospacedDigit()
-                        .foregroundStyle(palette.metadata)
-                    if let cluster, cluster.memberIds.count >= 2 {
-                        Text("· \(cluster.memberIds.count)")
-                            .font(.system(size: 9, weight: .bold))
-                            .monospacedDigit()
-                            .foregroundStyle(palette.badgeText)
-                            .padding(.horizontal, 4)
-                            .padding(.vertical, 1)
-                            .background(palette.badgeBackground, in: Capsule())
-                    }
-                    Spacer(minLength: 0)
-                    if entry.starred {
-                        Image(systemName: "bookmark.fill")
-                            .font(.system(size: 9.5))
-                            .foregroundStyle(palette.accent)
-                    }
+                        .foregroundStyle(palette.badgeText)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 1)
+                        .background(palette.badgeBackground, in: Capsule())
                 }
-
-                Text(entry.title)
-                    .font(.system(size: isUltraCompact ? 12.25 : (isRoomyPanel ? 14.5 : 13.5), weight: .bold))
-                    .foregroundStyle(entry.isUnread ? palette.titleUnread : palette.titleRead)
-                    .lineLimit(titleLines)
-                    .minimumScaleFactor(0.88)
-                    .truncationMode(.tail)
-
-                if !summary.isEmpty && summaryLines > 0 {
-                    let dynamicHorizSummaryLines = max(
-                        summaryLines,
-                        Int(floor(max(18, height - (isRoomyPanel ? 46 : 48) - CGFloat(titleLines) * (isRoomyPanel ? 18.0 : 16.5)) / (isRoomyPanel ? 16.5 : 15.5)))
-                    )
-                    Text(summary)
-                        .font(.system(size: isUltraCompact ? 11 : (isRoomyPanel ? 12.5 : 12)))
-                        .foregroundStyle(palette.snippet)
-                        .lineSpacing(isRoomyPanel ? 2.0 : 1.0)
-                        .lineLimit(isUltraCompact ? summaryLines : dynamicHorizSummaryLines)
-                        .truncationMode(.tail)
+                Spacer(minLength: 0)
+                if entry.starred {
+                    Image(systemName: "bookmark.fill")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(palette.accent)
                 }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
 
-            if let mediaURL {
-                Color.clear
-                    .frame(width: thumbDim, height: thumbDim)
-                    .overlay {
-                        CachedAsyncImage(url: mediaURL, contentMode: .fill, cornerRadius: 8)
-                            .allowsHitTesting(false)
+            // Full-width headline above [summary | thumbnail] so titles never truncate next to photos.
+            Text(entry.title)
+                .font(.system(size: isUltraCompact ? 12.25 : (isRoomyPanel ? 14.25 : 13.25), weight: .bold))
+                .foregroundStyle(entry.isUnread ? palette.titleUnread : palette.titleRead)
+                .lineLimit(effectiveTitleLines)
+                .minimumScaleFactor(0.86)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .layoutPriority(2)
+
+            if !summary.isEmpty || mediaURL != nil {
+                HStack(alignment: .top, spacing: ClassicSpace.sm) {
+                    if !summary.isEmpty && summaryLines > 0 {
+                        Text(summary)
+                            .font(.system(size: isUltraCompact ? 11 : (isRoomyPanel ? 12.25 : 11.75)))
+                            .foregroundStyle(palette.snippet)
+                            .lineSpacing(isRoomyPanel ? 1.8 : 1.0)
+                            .lineLimit(summaryBudgetLines)
+                            .truncationMode(.tail)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .layoutPriority(0)
+                    } else {
+                        Spacer(minLength: 0)
                     }
-                    .overlay(alignment: .bottomTrailing) {
-                        if let dur = ytSummary?.durationLabel {
-                            Text(dur)
-                                .font(.system(size: 8.5, weight: .bold))
-                                .monospacedDigit()
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 3)
-                                .padding(.vertical, 1)
-                                .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
-                                .padding(2)
-                        }
+
+                    if let mediaURL {
+                        Color.clear
+                            .frame(width: thumbDim, height: thumbDim)
+                            .overlay {
+                                CachedAsyncImage(url: mediaURL, contentMode: .fill, cornerRadius: 8)
+                                    .allowsHitTesting(false)
+                            }
+                            .overlay(alignment: .bottomTrailing) {
+                                if let dur = ytSummary?.durationLabel {
+                                    Text(dur)
+                                        .font(.system(size: 8.5, weight: .bold))
+                                        .monospacedDigit()
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 3)
+                                        .padding(.vertical, 1)
+                                        .background(Color.black.opacity(0.78), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                                        .padding(2)
+                                }
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
             }
+
+            Spacer(minLength: 0)
         }
         .padding(.horizontal, ClassicLayout.cardInset(isCompact: isUltraCompact))
         .padding(.vertical, isUltraCompact ? 7 : ClassicSpace.sm)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }

@@ -133,7 +133,7 @@ struct ArticleRowView: View {
                 Text(entry.title)
                     .font(.system(size: isDuoCover ? 13.5 : (compact ? 14.5 : 16), weight: entry.isUnread ? .semibold : .regular))
                     .foregroundStyle(entry.isUnread ? palette.titleUnread : palette.titleRead)
-                    .lineLimit(isDuoCover ? 3 : 2)
+                    .lineLimit(nil)
                     .fixedSize(horizontal: false, vertical: true)
 
                 metadataStrip
@@ -177,85 +177,92 @@ struct ArticleRowView: View {
             maxLength: 220
         )
         let summaryOrSnippet = ytSummary?.summary.isEmpty == false ? (ytSummary?.summary ?? "") : editorialSummary
+        let hasThumb = entry.youtubeVideoID != nil || store.heroImageURL(for: entry) != nil
 
-        return HStack(alignment: .top, spacing: isDuoCover ? 10 : 12) {
-            VStack(alignment: .leading, spacing: compact ? 3 : 5) {
-                HStack(spacing: 5) {
-                    if entry.isUnread {
-                        Circle()
-                            .fill(palette.accent)
-                            .frame(width: 5.5, height: 5.5)
-                    }
-                    if let label {
-                        Text(label)
-                            .font(.system(size: 10.5, weight: hideSourceName ? .semibold : .bold))
-                            .tracking(hideSourceName ? 0.1 : 0.35)
-                            .foregroundStyle(entry.isUnread ? (hideSourceName ? palette.metadata : palette.accent) : palette.metadata)
-                            .lineLimit(1)
-                    } else if !entry.author.isEmpty && entry.author.caseInsensitiveCompare(entry.sourceTitle) != .orderedSame {
-                        Text(entry.author)
-                            .font(.system(size: 10.5, weight: .medium))
-                            .foregroundStyle(palette.metadata)
-                            .lineLimit(1)
-                    } else if let dur = ytSummary?.durationLabel {
-                        Text(dur)
-                            .font(.system(size: 10.5, weight: .semibold))
-                            .monospacedDigit()
-                            .foregroundStyle(palette.metadata)
-                    } else {
-                        Text("\(entry.effectiveReadingTimeMinutes)m read")
-                            .font(.system(size: 10.5, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(palette.metadata)
-                    }
-                    Spacer(minLength: 4)
-                    Text(entry.relativeAgeString())
-                        .font(.system(size: 10.5))
+        return VStack(alignment: .leading, spacing: compact ? 4 : 6) {
+            HStack(spacing: 5) {
+                if entry.isUnread {
+                    Circle()
+                        .fill(palette.accent)
+                        .frame(width: 5.5, height: 5.5)
+                }
+                if let label {
+                    Text(label)
+                        .font(.system(size: 10.5, weight: hideSourceName ? .semibold : .bold))
+                        .tracking(hideSourceName ? 0.1 : 0.35)
+                        .foregroundStyle(entry.isUnread ? (hideSourceName ? palette.metadata : palette.accent) : palette.metadata)
+                        .lineLimit(1)
+                } else if !entry.author.isEmpty && entry.author.caseInsensitiveCompare(entry.sourceTitle) != .orderedSame {
+                    Text(entry.author)
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(palette.metadata)
+                        .lineLimit(1)
+                } else if let dur = ytSummary?.durationLabel {
+                    Text(dur)
+                        .font(.system(size: 10.5, weight: .semibold))
                         .monospacedDigit()
                         .foregroundStyle(palette.metadata)
-                    if entry.starred {
-                        Image(systemName: "bookmark.fill")
-                            .font(.system(size: 10))
-                            .foregroundStyle(palette.accent)
-                    }
+                } else {
+                    Text("\(entry.effectiveReadingTimeMinutes)m read")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(palette.metadata)
                 }
-
-                Text(entry.title)
-                    .font(isDuoCover ? .system(size: 13.5, weight: .semibold) : ClassicTypography.cardHeadline(compact: compact))
-                    .foregroundStyle(entry.isUnread ? palette.titleUnread : palette.titleRead)
-                    .lineLimit(isDuoCover ? 3 : (compact ? 2 : 3))
-                    .minimumScaleFactor(isDuoCover ? 0.9 : 1.0)
-                    .fixedSize(horizontal: false, vertical: true)
-
-                if !summaryOrSnippet.isEmpty {
-                    Text(summaryOrSnippet)
-                        .font(.system(size: isDuoCover ? 12 : (compact ? 12.5 : 13.5)))
-                        .foregroundStyle(entry.isUnread ? palette.snippet : palette.titleRead.opacity(0.85))
-                        .lineLimit(entry.isYouTubeVideo ? (isDuoCover ? 2 : 3) : (compact ? 1 : 2))
+                Spacer(minLength: 4)
+                Text(entry.relativeAgeString())
+                    .font(.system(size: 10.5))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.metadata)
+                if entry.starred {
+                    Image(systemName: "bookmark.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(palette.accent)
                 }
             }
 
-            if let vid = entry.youtubeVideoID, let thumb = YouTubeURLParser.thumbnailURL(videoID: vid) {
-                ZStack(alignment: .bottomTrailing) {
-                    CachedAsyncImage(url: thumb, contentMode: .fill, cornerRadius: 7)
-                        .frame(width: isDuoCover ? 82 : (compact ? 100 : 120), height: isDuoCover ? 50 : (compact ? 62 : 74))
-                        .clipped()
-                    if let dur = ytSummary?.durationLabel {
-                        Text(dur)
-                            .font(.system(size: 9.5, weight: .bold))
-                            .monospacedDigit()
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Color.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-                            .padding(4)
+            // Full-width headline above [summary | thumbnail] prevents mid-word cutoffs on narrow Duo.
+            Text(entry.title)
+                .font(isDuoCover ? .system(size: 13.5, weight: .semibold) : ClassicTypography.cardHeadline(compact: compact))
+                .foregroundStyle(entry.isUnread ? palette.titleUnread : palette.titleRead)
+                .lineLimit(nil)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            if !summaryOrSnippet.isEmpty || hasThumb {
+                HStack(alignment: .top, spacing: isDuoCover ? 10 : 12) {
+                    if !summaryOrSnippet.isEmpty {
+                        Text(summaryOrSnippet)
+                            .font(.system(size: isDuoCover ? 12 : (compact ? 12.5 : 13.5)))
+                            .foregroundStyle(entry.isUnread ? palette.snippet : palette.titleRead.opacity(0.85))
+                            .lineLimit(entry.isYouTubeVideo ? 3 : 2)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    } else {
+                        Spacer(minLength: 0)
+                    }
+
+                    if let vid = entry.youtubeVideoID, let thumb = YouTubeURLParser.thumbnailURL(videoID: vid) {
+                        ZStack(alignment: .bottomTrailing) {
+                            CachedAsyncImage(url: thumb, contentMode: .fill, cornerRadius: 7)
+                                .frame(width: isDuoCover ? 76 : (compact ? 92 : 108), height: isDuoCover ? 44 : (compact ? 54 : 64))
+                                .clipped()
+                            if let dur = ytSummary?.durationLabel {
+                                Text(dur)
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.white)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(Color.black.opacity(0.8), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+                                    .padding(4)
+                            }
+                        }
+                    } else if let hero = store.heroImageURL(for: entry) {
+                        CachedAsyncImage(url: hero, contentMode: .fill, cornerRadius: 7)
+                            .frame(width: isDuoCover ? 50 : (compact ? 60 : 72), height: isDuoCover ? 50 : (compact ? 60 : 72))
+                            .clipped()
+                            .opacity(entry.isUnread ? 1.0 : 0.6)
                     }
                 }
-            } else if let hero = store.heroImageURL(for: entry) {
-                CachedAsyncImage(url: hero, contentMode: .fill, cornerRadius: 7)
-                    .frame(width: isDuoCover ? 54 : (compact ? 70 : 88), height: isDuoCover ? 54 : (compact ? 70 : 88))
-                    .clipped()
-                    .opacity(entry.isUnread ? 1.0 : 0.6)
             }
         }
         .padding(.horizontal, ClassicLayout.pageMargin(isNarrow: isDuoCover))
@@ -323,7 +330,8 @@ struct ArticleRowView: View {
                 Text(entry.title)
                     .font(.system(size: compact ? 16.5 : 18, weight: .bold))
                     .foregroundStyle(entry.isUnread ? palette.titleUnread : palette.titleRead)
-                    .lineLimit(2)
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
 
                 let snippet = HTMLContentParser.extractEditorialSummary(
                     html: entry.content,

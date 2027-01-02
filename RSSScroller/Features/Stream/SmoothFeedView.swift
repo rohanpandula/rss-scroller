@@ -45,47 +45,48 @@ struct SmoothFeedView: View {
             viewMode: viewMode
         )
 
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                if showAdaptivePanels {
-                    AdaptiveOverviewPanelsView(
-                        entries: entries,
-                        availableHeight: nil,
-                        availableWidth: metrics.usesSplitReaderPane ? CGFloat(metrics.leftPaneWidth) : CGFloat(metrics.width),
-                        hasFooterStrip: store.currentDestination != .readLater,
-                        headerLabel: store.currentDestination == .today ? "TOP STORIES" : "OVERVIEW",
-                        onTap: onOpenArticle,
-                        onDigDeeper: { store.deepDiveEntry = $0 },
-                        onMarkPageRead: {
-                            let ids = entries.filter(\.isUnread).map(\.id)
-                            store.setEntriesStatus(ids, status: .read, showUndo: true, label: "Marked page read")
-                        },
-                        onMarkAboveRead: { markThrough($0) },
-                        onFetchFullText: { entry in
-                            Task {
-                                _ = await store.fetchFullContent(for: entry.id)
-                                onOpenArticle(entry)
-                            }
-                        },
-                        onOpenBrowser: { entry in
-                            if let url = URL(string: entry.url) {
-                                if entry.isUnread { store.setEntriesStatus([entry.id], status: .read) }
-                                store.directBrowserURL = url
-                            }
-                        },
-                        trackScrollAutoMarkRead: true
-                    )
-                } else {
-                    if hasMagazineCover {
-                        MagazineCoverView(
-                            cover: magazineCover,
+        GeometryReader { geo in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    if showAdaptivePanels {
+                        AdaptiveOverviewPanelsView(
+                            entries: entries,
                             availableHeight: nil,
-                            availableWidth: metrics.usesSplitReaderPane ? CGFloat(metrics.leftPaneWidth) : CGFloat(metrics.width),
-                            totalPages: 1,
+                            availableWidth: geo.size.width,
+                            hasFooterStrip: store.currentDestination != .readLater,
+                            headerLabel: store.currentDestination == .today ? "TOP STORIES" : "OVERVIEW",
                             onTap: onOpenArticle,
-                            onDigDeeper: { store.deepDiveEntry = $0 }
+                            onDigDeeper: { store.deepDiveEntry = $0 },
+                            onMarkPageRead: {
+                                let ids = entries.filter(\.isUnread).map(\.id)
+                                store.setEntriesStatus(ids, status: .read, showUndo: true, label: "Marked page read")
+                            },
+                            onMarkAboveRead: { markThrough($0) },
+                            onFetchFullText: { entry in
+                                Task {
+                                    _ = await store.fetchFullContent(for: entry.id)
+                                    onOpenArticle(entry)
+                                }
+                            },
+                            onOpenBrowser: { entry in
+                                if let url = URL(string: entry.url) {
+                                    if entry.isUnread { store.setEntriesStatus([entry.id], status: .read) }
+                                    store.directBrowserURL = url
+                                }
+                            },
+                            trackScrollAutoMarkRead: true
                         )
-                    } else if !heroSplit.highlights.isEmpty {
+                    } else {
+                        if hasMagazineCover {
+                            MagazineCoverView(
+                                cover: magazineCover,
+                                availableHeight: nil,
+                                availableWidth: geo.size.width,
+                                totalPages: 1,
+                                onTap: onOpenArticle,
+                                onDigDeeper: { store.deepDiveEntry = $0 }
+                            )
+                        } else if !heroSplit.highlights.isEmpty {
                         TodayHeroCarousel(entries: heroSplit.highlights, onTap: onOpenArticle)
                     }
 
@@ -165,10 +166,11 @@ struct SmoothFeedView: View {
                     .padding(.horizontal, 14)
                 }
             }
-        }
-        .background(palette.background)
-        .refreshable {
-            await onRefresh()
+            }
+            .background(palette.background)
+            .refreshable {
+                await onRefresh()
+            }
         }
     }
 

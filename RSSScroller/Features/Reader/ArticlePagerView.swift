@@ -435,6 +435,12 @@ struct ArticlePagerView: View {
                 let dx = value.translation.width
                 let dy = value.translation.height
                 if !isSwipingBack {
+                    if let current = currentEntry,
+                       DiscussionDetector.detect(entry: current) != nil,
+                       containerWidth >= 680,
+                       value.startLocation.x > 56 {
+                        return
+                    }
                     guard dx > 0 && abs(dx) > abs(dy) * 1.4 else { return }
                     swipeDismissTask?.cancel()
                     swipeDismissTask = nil

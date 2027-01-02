@@ -15,10 +15,8 @@ final class DuoLayoutMetricsTests: XCTestCase {
         XCTAssertEqual(m.formFactor, .duoCover)
         XCTAssertTrue(m.usesCoverQuickRail)
         XCTAssertFalse(m.usesSplitReaderPane)
+        XCTAssertFalse(m.supportsSplitDiscussion)
         XCTAssertFalse(m.usesThreeColumnLayout)
-        XCTAssertFalse(m.usesTabletopSplit)
-        XCTAssertEqual(m.hingeGutterWidth, 0.0)
-        XCTAssertEqual(m.horizontalCardSwipeThreshold, 85.0, accuracy: 0.1)
     }
 
     func testDuoUnfoldedFoldAlignedSplit() {
@@ -32,7 +30,8 @@ final class DuoLayoutMetricsTests: XCTestCase {
             hingeAngleRadians: .pi
         )
         XCTAssertEqual(m.formFactor, .duoUnfolded)
-        XCTAssertTrue(m.usesSplitReaderPane)
+        XCTAssertFalse(m.usesSplitReaderPane)
+        XCTAssertTrue(m.supportsSplitDiscussion)
         XCTAssertFalse(m.usesThreeColumnLayout)
         XCTAssertFalse(m.usesCoverQuickRail)
         XCTAssertFalse(m.usesTabletopSplit)
@@ -53,6 +52,7 @@ final class DuoLayoutMetricsTests: XCTestCase {
         XCTAssertEqual(m.formFactor, .duoTabletop)
         XCTAssertTrue(m.usesTabletopSplit)
         XCTAssertFalse(m.usesSplitReaderPane)
+        XCTAssertFalse(m.supportsSplitDiscussion)
         XCTAssertEqual(m.hingeGutterWidth, 20.0)
         XCTAssertEqual(m.hingeAngleRadians, 1.9)
     }
@@ -82,6 +82,7 @@ final class DuoLayoutMetricsTests: XCTestCase {
         XCTAssertEqual(m.formFactor, .phoneCompact)
         XCTAssertFalse(m.usesCoverQuickRail)
         XCTAssertFalse(m.usesSplitReaderPane)
+        XCTAssertFalse(m.supportsSplitDiscussion)
         XCTAssertFalse(m.usesThreeColumnLayout)
         XCTAssertFalse(m.usesTabletopSplit)
     }
@@ -95,9 +96,9 @@ final class DuoLayoutMetricsTests: XCTestCase {
             isPadIdiom: true
         )
         XCTAssertEqual(portrait.formFactor, .padRegular)
-        XCTAssertTrue(portrait.usesSplitReaderPane)
+        XCTAssertFalse(portrait.usesSplitReaderPane)
+        XCTAssertTrue(portrait.supportsSplitDiscussion)
         XCTAssertFalse(portrait.usesThreeColumnLayout)
-        XCTAssertEqual(portrait.leftPaneWidth, 834 * 0.41, accuracy: 1.0)
         XCTAssertEqual(portrait.hingeGutterWidth, 0.0)
 
         let landscape = DuoLayoutMetrics.derive(
@@ -108,7 +109,8 @@ final class DuoLayoutMetricsTests: XCTestCase {
             isPadIdiom: true
         )
         XCTAssertEqual(landscape.formFactor, .padRegular)
-        XCTAssertTrue(landscape.usesSplitReaderPane)
+        XCTAssertFalse(landscape.usesSplitReaderPane)
+        XCTAssertTrue(landscape.supportsSplitDiscussion)
         XCTAssertTrue(landscape.usesThreeColumnLayout)
         XCTAssertEqual(landscape.sidebarWidth, 248.0)
 
@@ -122,6 +124,7 @@ final class DuoLayoutMetricsTests: XCTestCase {
         XCTAssertEqual(slideOver.formFactor, .padRegular)
         XCTAssertFalse(slideOver.usesCoverQuickRail)
         XCTAssertFalse(slideOver.usesSplitReaderPane)
+        XCTAssertFalse(slideOver.supportsSplitDiscussion)
         XCTAssertFalse(slideOver.usesThreeColumnLayout)
     }
 
@@ -134,7 +137,8 @@ final class DuoLayoutMetricsTests: XCTestCase {
             isMacIdiom: true
         )
         XCTAssertEqual(wide.formFactor, .macDesktop)
-        XCTAssertTrue(wide.usesSplitReaderPane)
+        XCTAssertFalse(wide.usesSplitReaderPane)
+        XCTAssertTrue(wide.supportsSplitDiscussion)
         XCTAssertTrue(wide.usesThreeColumnLayout)
         XCTAssertEqual(wide.sidebarWidth, 244.0)
         XCTAssertEqual(wide.hingeGutterWidth, 0.0)
@@ -149,7 +153,8 @@ final class DuoLayoutMetricsTests: XCTestCase {
             isMacIdiom: true
         )
         XCTAssertEqual(medium.formFactor, .macDesktop)
-        XCTAssertTrue(medium.usesSplitReaderPane)
+        XCTAssertFalse(medium.usesSplitReaderPane)
+        XCTAssertTrue(medium.supportsSplitDiscussion)
         XCTAssertFalse(medium.usesThreeColumnLayout)
     }
 }

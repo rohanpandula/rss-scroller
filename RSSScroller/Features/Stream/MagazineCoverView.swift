@@ -73,10 +73,13 @@ struct MagazineCoverView: View {
                         }
                     }
                 } else {
+                    let gridColSpacing: CGFloat = metrics.formFactor == .duoUnfolded
+                        ? CGFloat(metrics.hingeGutterWidth)
+                        : 12
                     LazyVGrid(
                         columns: [
-                            GridItem(.flexible(), spacing: 10),
-                            GridItem(.flexible(), spacing: 10)
+                            GridItem(.flexible(), spacing: gridColSpacing),
+                            GridItem(.flexible(), spacing: gridColSpacing)
                         ],
                         spacing: 10
                     ) {
@@ -222,9 +225,10 @@ struct MagazineCoverView: View {
                     Text(entry.title)
                         .font(.system(size: isClosedOrNarrow ? 14.5 : 17.5, weight: .bold))
                         .foregroundStyle(.white)
-                        .lineLimit(isClosedOrNarrow ? 3 : 4)
+                        .lineLimit(5)
                         .minimumScaleFactor(0.84)
-                        .truncationMode(.tail)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .layoutPriority(2)
                         .shadow(color: .black.opacity(0.55), radius: 3, y: 1)
 
                     if let reason = prediction?.reason, !reason.isEmpty, !isClosedOrNarrow {
@@ -289,17 +293,17 @@ struct MagazineCoverView: View {
                 }
 
                 Text(entry.title)
-                    .font(.system(size: stackedRowHeight < 66 ? 12 : 12.5, weight: .bold))
+                    .font(.system(size: stackedRowHeight < 66 ? 11.75 : 12.25, weight: .bold))
                     .foregroundStyle(entry.isUnread ? palette.titleUnread : palette.titleRead)
-                    .lineLimit(stackedRowHeight < 66 ? 2 : 3)
-                    .minimumScaleFactor(0.88)
-                    .truncationMode(.tail)
+                    .lineLimit(3)
+                    .minimumScaleFactor(0.82)
+                    .fixedSize(horizontal: false, vertical: true)
             }
 
             if let mediaURL {
                 ZStack(alignment: .bottomTrailing) {
                     CachedAsyncImage(url: mediaURL, contentMode: .fill, cornerRadius: 7)
-                        .frame(width: min(50, stackedRowHeight - 12), height: min(50, stackedRowHeight - 12))
+                        .frame(width: min(44, stackedRowHeight - 14), height: min(44, stackedRowHeight - 14))
                         .clipped()
                     if let dur = ytSummary?.durationLabel {
                         Text(dur)
@@ -336,73 +340,79 @@ struct MagazineCoverView: View {
 
         return Group {
             if let mediaURL {
-                ZStack(alignment: .bottomLeading) {
-                    CachedAsyncImage(url: mediaURL, contentMode: .fill, cornerRadius: 0)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .clipped()
-
-                    LinearGradient(
-                        colors: [
-                            Color.black.opacity(0.18),
-                            Color.black.opacity(0.55),
-                            Color.black.opacity(0.92)
-                        ],
-                        startPoint: .top,
-                        endPoint: .bottom
-                    )
-
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 4) {
-                            if let cluster, cluster.memberIds.count >= 2 {
-                                Text("\(cluster.memberIds.count) sources")
-                                    .font(.system(size: 9, weight: .bold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.black.opacity(0.62), in: Capsule())
-                            }
-                            Spacer()
-                            if let dur = ytSummary?.durationLabel {
-                                Text(dur)
-                                    .font(.system(size: 9, weight: .bold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(.white)
-                                    .padding(.horizontal, 4)
-                                    .padding(.vertical, 2)
-                                    .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
-                            }
-                        }
-
-                        Spacer(minLength: 4)
-
-                        HStack(spacing: 4) {
-                            if entry.isUnread {
-                                Circle()
-                                    .fill(Color(hex: 0x62E280))
-                                    .frame(width: 5, height: 5)
-                            }
-                            Text(entry.sourceTitle.uppercased())
-                                .font(.system(size: 9.5, weight: .bold))
-                                .tracking(0.3)
-                                .foregroundStyle(Color(hex: 0x62E280))
-                                .lineLimit(1)
-                            Spacer(minLength: 2)
-                            Text(entry.relativeAgeString())
-                                .font(.system(size: 9.5))
-                                .monospacedDigit()
-                                .foregroundStyle(.white.opacity(0.78))
-                        }
-
-                        Text(entry.title)
-                            .font(.system(size: 12.5, weight: .bold))
-                            .foregroundStyle(.white)
-                            .lineLimit(4)
-                            .minimumScaleFactor(0.86)
-                            .fixedSize(horizontal: false, vertical: true)
+                Color.clear
+                    .frame(maxWidth: .infinity)
+                    .frame(height: tileHeight)
+                    .overlay {
+                        CachedAsyncImage(url: mediaURL, contentMode: .fill, cornerRadius: 0)
+                            .allowsHitTesting(false)
                     }
-                    .padding(10)
-                }
+                    .overlay {
+                        LinearGradient(
+                            colors: [
+                                Color.black.opacity(0.18),
+                                Color.black.opacity(0.55),
+                                Color.black.opacity(0.92)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    }
+                    .overlay(alignment: .bottomLeading) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack(spacing: 4) {
+                                if let cluster, cluster.memberIds.count >= 2 {
+                                    Text("\(cluster.memberIds.count) sources")
+                                        .font(.system(size: 9, weight: .bold))
+                                        .monospacedDigit()
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 2)
+                                        .background(Color.black.opacity(0.62), in: Capsule())
+                                }
+                                Spacer()
+                                if let dur = ytSummary?.durationLabel {
+                                    Text(dur)
+                                        .font(.system(size: 9, weight: .bold))
+                                        .monospacedDigit()
+                                        .foregroundStyle(.white)
+                                        .padding(.horizontal, 4)
+                                        .padding(.vertical, 2)
+                                        .background(Color.black.opacity(0.72), in: RoundedRectangle(cornerRadius: 3, style: .continuous))
+                                }
+                            }
+
+                            Spacer(minLength: 4)
+
+                            HStack(spacing: 4) {
+                                if entry.isUnread {
+                                    Circle()
+                                        .fill(Color(hex: 0x62E280))
+                                        .frame(width: 5, height: 5)
+                                }
+                                Text(entry.sourceTitle.uppercased())
+                                    .font(.system(size: 9.5, weight: .bold))
+                                    .tracking(0.3)
+                                    .foregroundStyle(Color(hex: 0x62E280))
+                                    .lineLimit(1)
+                                Spacer(minLength: 2)
+                                Text(entry.relativeAgeString())
+                                    .font(.system(size: 9.5))
+                                    .monospacedDigit()
+                                    .foregroundStyle(.white.opacity(0.78))
+                            }
+
+                            Text(entry.title)
+                                .font(.system(size: 12.5, weight: .bold))
+                                .foregroundStyle(.white)
+                                .lineLimit(5)
+                                .minimumScaleFactor(0.84)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                        .padding(10)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomLeading)
+                    }
+                    .clipped()
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     LinearGradient(
@@ -435,8 +445,8 @@ struct MagazineCoverView: View {
                         Text(entry.title)
                             .font(.system(size: 12.5, weight: .bold))
                             .foregroundStyle(entry.isUnread ? palette.titleUnread : palette.titleRead)
-                            .lineLimit(4)
-                            .minimumScaleFactor(0.88)
+                            .lineLimit(5)
+                            .minimumScaleFactor(0.84)
                             .fixedSize(horizontal: false, vertical: true)
 
                         Spacer(minLength: 0)

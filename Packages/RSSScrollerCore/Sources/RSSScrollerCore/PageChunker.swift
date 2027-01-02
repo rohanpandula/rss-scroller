@@ -573,7 +573,8 @@ public enum PageChunker {
         count: Int,
         viewportWidth: Double,
         viewportHeight: Double,
-        hasFooterStrip: Bool = true
+        hasFooterStrip: Bool = true,
+        avoidCenterCrease: Bool = false
     ) -> OverviewPanelLayout {
         let clampedCount = max(1, min(6, count))
         let isWide = viewportWidth >= 480.0
@@ -627,16 +628,16 @@ public enum PageChunker {
                 cardHeight = floor((usable - spacing) - leadHeight)
                 leadSummaryLines = 3
                 cardSummaryLines = 3
-                leadTitleLines = 3
-                cardTitleLines = 3
+                leadTitleLines = 4
+                cardTitleLines = 4
             } else {
                 gridColumns = 1
                 cardHeight = floor((usable - spacing * 2.0) / 3.0)
                 leadHeight = cardHeight
                 cardSummaryLines = cardHeight >= 150.0 ? 3 : 2
                 leadSummaryLines = cardSummaryLines
-                cardTitleLines = 2
-                leadTitleLines = 2
+                cardTitleLines = 4
+                leadTitleLines = 4
             }
 
         case 4:
@@ -644,12 +645,12 @@ public enum PageChunker {
                 gridColumns = 2
                 cardHeight = floor((usable - spacing) / 2.0)
                 cardSummaryLines = cardHeight >= 210.0 ? 4 : 3
-                cardTitleLines = 3
+                cardTitleLines = 4
             } else {
                 gridColumns = 1
                 cardHeight = floor((usable - spacing * 3.0) / 4.0)
                 cardSummaryLines = 2
-                cardTitleLines = 2
+                cardTitleLines = 4
             }
             leadHeight = cardHeight
             leadSummaryLines = cardSummaryLines
@@ -663,8 +664,8 @@ public enum PageChunker {
                 cardHeight = floor((usable - spacing * 2.0 - leadHeight) / 2.0)
                 leadSummaryLines = 3
                 cardSummaryLines = 2
-                leadTitleLines = 3
-                cardTitleLines = 2
+                leadTitleLines = 4
+                cardTitleLines = 4
             } else {
                 hasFullWidthLead = false
                 gridColumns = 1
@@ -672,22 +673,22 @@ public enum PageChunker {
                 leadHeight = cardHeight
                 leadSummaryLines = cardHeight >= 90.0 ? 2 : 1
                 cardSummaryLines = leadSummaryLines
-                leadTitleLines = 2
-                cardTitleLines = 2
+                leadTitleLines = 3
+                cardTitleLines = 3
             }
 
         default: // 6
             if isWide {
-                gridColumns = viewportWidth >= 820.0 ? 3 : 2
+                gridColumns = (!avoidCenterCrease && viewportWidth >= 820.0) ? 3 : 2
                 let rows = ceil(6.0 / Double(gridColumns))
                 cardHeight = floor((usable - spacing * (rows - 1.0)) / rows)
                 cardSummaryLines = cardHeight >= 190.0 ? 3 : 2
-                cardTitleLines = 2
+                cardTitleLines = 4
             } else {
                 gridColumns = 1
                 cardHeight = floor((usable - spacing * 5.0) / 6.0)
                 cardSummaryLines = cardHeight >= 84.0 ? 2 : 1
-                cardTitleLines = cardHeight >= 90.0 ? 2 : 1
+                cardTitleLines = 3
             }
             leadHeight = cardHeight
             leadSummaryLines = cardSummaryLines
